@@ -31,6 +31,11 @@ var _suspicion := 0.0
 var _alert_delay := -1.0
 var _spot_pause := 0.0
 var _melee_knock := Vector3.ZERO
+## How far a guard on station can pick Nocturne out (dusk shortens it), and how fast.
+var sight_range := 22.0
+var notice_mult := 1.0
+## Rooftop missions: never walk off a roof edge (gaps between buildings, street below).
+var edge_guard := false
 var body_scale := BODY_SCALE
 var _held_from := Vector3.ZERO
 var _held_away := Vector3.ZERO
@@ -470,6 +475,22 @@ func face_point(point: Vector3) -> void:
 	rotation.y = atan2(-flat.x, -flat.z)
 
 
+func _slide() -> void:
+	if edge_guard and is_on_floor():
+		var hv := Vector3(velocity.x, 0.0, velocity.z)
+		if hv.length_squared() > 0.04:
+			var ahead := global_position + hv.normalized() * 0.75
+			var q := PhysicsRayQueryParameters3D.create(ahead + Vector3(0.0, 0.6, 0.0), ahead + Vector3(0.0, -1.6, 0.0))
+			q.collision_mask = 1
+			q.exclude = [get_rid()]
+			if get_world_3d().direct_space_state.intersect_ray(q).is_empty():
+				velocity.x = 0.0
+				velocity.z = 0.0
+	move_and_slide()
+	if global_position.y < -14.0 and not dead:
+		take_body_hit(9999.0, global_position + Vector3(0.0, 4.0, 0.0))
+
+
 func _physics_process(delta: float) -> void:
 	if dead:
 		return
@@ -512,7 +533,7 @@ func _physics_process(delta: float) -> void:
 		_stagger_time -= delta
 		velocity.x = move_toward(velocity.x, 0.0, 14.0 * delta)
 		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
-		move_and_slide()
+		_slide()
 		_animate_body(delta)
 		return
 
@@ -523,7 +544,7 @@ func _physics_process(delta: float) -> void:
 
 	if dormant:
 		_tick_dormant(player, delta)
-		move_and_slide()
+		_slide()
 		_animate_body(delta)
 		return
 
@@ -535,7 +556,7 @@ func _physics_process(delta: float) -> void:
 		velocity.z = move_toward(velocity.z, 0.0, 14.0 * delta)
 		if player:
 			face_point(player.global_position)
-		move_and_slide()
+		_slide()
 		_animate_body(delta)
 		return
 
@@ -546,7 +567,7 @@ func _physics_process(delta: float) -> void:
 		velocity.z = 0.0
 		if player and not bool(player.get("dead")):
 			face_point(player.global_position)
-		move_and_slide()
+		_slide()
 		_animate_body(delta)
 		return
 
@@ -554,7 +575,7 @@ func _physics_process(delta: float) -> void:
 		_leave_cover()
 		laser.visible = false
 		_patrol(delta)
-		move_and_slide()
+		_slide()
 		_animate_body(delta)
 		return
 
@@ -644,7 +665,7 @@ func _physics_process(delta: float) -> void:
 	if _flinch_push.length_squared() > 0.01:
 		velocity.x += _flinch_push.x
 		velocity.z += _flinch_push.z
-	move_and_slide()
+	_slide()
 	_tick_stuck_recovery(delta, player)
 	_animate_body(delta)
 
@@ -2235,16 +2256,18 @@ func _tick_dormant(player: Node3D, delta: float) -> void:
 		to.y = 0.0
 		var d := to.length()
 		var gain := 0.0
-		if d < 22.0 and d > 0.01:
+		if d < sight_range and d > 0.01:
 			var fwd := -global_transform.basis.z
 			fwd.y = 0.0
 			var facing := fwd.normalized().dot(to / d)
 			if facing > 0.42:
-				gain = 1.0 + (22.0 - d) / 22.0 * 3.2
+				gain = 1.0 + (sight_range - d) / sight_range * 3.2
 			elif facing > -0.15 and d < 7.0:
 				gain = 0.6
 		if gain > 0.0 and _sees(player):
-			_suspicion += gain * delta
+			# Crouching in the dark makes Nocturne much harder to pick out.
+			var sneak := 0.55 if bool(player.get("crouching")) else 1.0
+			_suspicion += gain * notice_mult * sneak * delta
 			noticing = _suspicion > 0.3
 		else:
 			_suspicion = maxf(0.0, _suspicion - delta * 0.45)

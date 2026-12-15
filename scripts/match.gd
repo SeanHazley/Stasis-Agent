@@ -4,6 +4,8 @@ const _TexGen = preload("res://scripts/tex_gen.gd")
 const _ArenaProps = preload("res://scripts/arena_props.gd")
 const _RunConfig = preload("res://scripts/run_config.gd")
 const _StoryPenthouse = preload("res://scripts/story_penthouse_level.gd")
+const _StoryCitadel = preload("res://scripts/story_citadel_level.gd")
+const _StoryRooftops = preload("res://scripts/story_rooftops_level.gd")
 const _StoryDirector := preload("res://scripts/story_director.gd")
 const _WeaponPickup = preload("res://scripts/weapon_pickup.gd")
 const _SaveManager := preload("res://scripts/save_manager.gd")
@@ -123,6 +125,15 @@ var story_heist_t := 0.0
 var story_near_ledger := false
 var _story_data: Dictionary = {}
 var _story_triggered: Dictionary = {}
+## Mission 02: the citadel bells have rung (side routes barred, every room on alert).
+var story_alarm_raised := false
+var _ending_t := -1.0
+var _ending_step := 0
+var _rival: Dictionary = {}
+var _gas: MeshInstance3D = null
+## Mission 03: last solid roof Nocturne stood on (falls rewind here).
+var _last_safe := Vector3.ZERO
+var _recall_cd := 0.0
 var _director: _StoryDirector = null
 var _shot_mag: Dictionary = {}
 
@@ -132,7 +143,15 @@ func _enter_tree() -> void:
 
 
 func is_story() -> bool:
-	return current_env == "story_penthouse"
+	return current_env.begins_with("story_")
+
+
+func is_citadel() -> bool:
+	return current_env == "story_citadel"
+
+
+func is_rooftops() -> bool:
+	return current_env == "story_rooftops"
 
 
 func get_story_status() -> Dictionary:
@@ -156,7 +175,59 @@ func get_story_status() -> Dictionary:
 				guards_alive += 1
 	var heist_prog := clampf(story_heist_t / LEDGER_HEIST_DUR, 0.0, 1.0)
 	var objective := "Infiltrate the Upper Spires Gala and reach the Host's Study to steal the Syndicate Ledger."
-	if story_complete:
+	var labels := {
+		"item": "VAULT LEDGER", "goal": "EXFIL HELIPAD", "take": "STEAL SYNDICATE LEDGER",
+		"taking": "SECURING SYNDICATE LEDGER", "complete_title": "MISSION 01 COMPLETE",
+		"complete_line": "Nocturne escaped the Upper Spires with the Syndicate Ledger.",
+		"complete_stat": "OBJECTIVE COMPLETE  ·  LEDGER SECURED & EXFILTRATED",
+	}
+	if is_rooftops():
+		labels = {
+			"item": "EXTRACTION", "goal": "HELIPAD", "take": "", "taking": "",
+			"complete_title": "MISSION 03 COMPLETE",
+			"complete_line": "Nocturne crossed the Meridian Skyline and made the helipad.",
+			"complete_stat": "EXTRACTION REACHED  ·  MERIDIAN SKYLINE",
+		}
+		var rz := (player as Node3D).global_position.z if player is Node3D else 999.0
+		if story_complete:
+			objective = "MISSION 03 COMPLETE — EXTRACTED"
+		elif rz > 92.0:
+			objective = "Cross the rooftops to the helipad. Time leap the gaps — or take the boards."
+		elif rz > 58.0:
+			objective = "Billboard roof. The fire-escape stairs climb to the garden roof."
+		elif rz > 30.0:
+			objective = "Garden roof. Board across to the water tanks, or leap it."
+		elif rz > -6.0:
+			objective = "Climb the fire escape to the Meridian tower roof."
+		else:
+			objective = "The helipad is across the last gap. Get on it."
+	elif is_citadel():
+		labels = {
+			"item": "ARCHIVE CIPHER", "goal": "ARCHIVE CIPHER", "take": "TAKE THE CIPHER",
+			"taking": "LIFTING THE CIPHER", "complete_title": "MISSION 02 COMPLETE",
+			"complete_line": ("Cipher taken without a single bell. Someone was waiting for you anyway." if not story_alarm_raised else "Cipher taken. The bells still ring — and someone was waiting for you."),
+			"complete_stat": "CIPHER SECURED  ·  %s" % ("UNSEEN" if not story_alarm_raised else "BELLS RANG"),
+		}
+		var pz := (player as Node3D).global_position.z if player is Node3D else 999.0
+		if story_complete:
+			objective = "MISSION 02 COMPLETE — CIPHER SECURED"
+		elif story_ledger_stolen:
+			objective = "Stasis gas... everything has stopped. Everything but you."
+		elif story_stealing_ledger:
+			objective = "Lifting the cipher from its cradle... (%d%%)" % int(round(heist_prog * 100.0))
+		elif story_near_ledger:
+			objective = "Press [E] to take the Archive Cipher."
+		elif pz > 72.0:
+			objective = "Slip into the citadel. The west postern is quieter than the main gate." if not story_alarm_raised else "The bells are ringing. Fight through the main gate."
+		elif pz > 32.0:
+			objective = "Cross the courtyard. The west arcade is in deep shadow." if not story_alarm_raised else "Courtyard on alert — force the chapel doors."
+		elif pz > -14.0:
+			objective = "Through the chapel. A hidden passage runs behind the west wall." if not story_alarm_raised else "Chapel on alert — push through to the scriptorium."
+		elif pz > -54.0:
+			objective = "Thread the scriptorium stacks to the archive vault." if not story_alarm_raised else "Scriptorium on alert — reach the vault door."
+		else:
+			objective = "The Archive Cipher sits on the central pedestal."
+	elif story_complete:
 		objective = "MISSION 01 COMPLETE — LEDGER SECURED & EXFILTRATED"
 	elif not story_ledger_stolen:
 		if story_stealing_ledger:
@@ -188,6 +259,8 @@ func get_story_status() -> Dictionary:
 		"heist_progress": heist_prog,
 		"near_ledger": story_near_ledger,
 		"guards_alive": guards_alive,
+		"labels": labels,
+		"alarm": story_alarm_raised,
 	}
 
 
@@ -479,6 +552,8 @@ func start_story_mode(level_id: String = "story_penthouse") -> void:
 	_RunConfig.game_mode = "story"
 	_RunConfig.selected_story_level = level_id if _RunConfig.STORY_LEVELS.has(level_id) else "story_penthouse"
 	_RunConfig.selected_character = "vampire"
+	# A fresh mission must rebuild its level (gates, doors and props start untouched).
+	_story_data = {}
 	start_run()
 	save_current_game()
 
@@ -623,6 +698,7 @@ func load_saved_game(path: String = "") -> bool:
 	_story_triggered.clear()
 	_director = null
 	_shot_mag.clear()
+	_reset_mission_extras()
 	var trig_var: Variant = data.get("story_triggered", {})
 	if trig_var is Dictionary:
 		var trig_dict := trig_var as Dictionary
@@ -759,8 +835,13 @@ func load_saved_game(path: String = "") -> bool:
 			_director = _StoryDirector.new()
 			_director.setup(self, _story_data, _story_triggered)
 			_director.restore(saved_pos)
+			if bool(_story_triggered.get("alarm", false)):
+				_apply_alarm(true)
 			if story_ledger_stolen:
 				_director.prime(_director.index_of("exfil"))
+		if is_citadel() and story_ledger_stolen and not story_complete:
+			# Saved mid-ending: play it out again.
+			_start_vault_ending()
 	elif chamber_state == "advance":
 		_spawn_gel_caches_for_chamber(target_chamber_index, 1)
 		_update_chamber_waypoint(player as Node3D)
@@ -806,6 +887,7 @@ func start_run() -> void:
 	_story_triggered.clear()
 	_director = null
 	_shot_mag.clear()
+	_reset_mission_extras()
 	_seen_kinds = {}
 	new_threats = []
 	_chamber_trigger_cooldown = 0.0
@@ -836,6 +918,10 @@ func start_run() -> void:
 		_director = _StoryDirector.new()
 		_director.setup(self, _story_data, {})
 		_director.restore(sp)
+		if bool(_story_data.get("goal_only", false)):
+			# No item to steal on this one: the run itself is the job.
+			story_ledger_stolen = true
+		_last_safe = sp
 		start_mission1_cutscene()
 	else:
 		if is_story() or current_env != _RunConfig.selected_env:
@@ -895,9 +981,9 @@ func return_to_main_menu() -> void:
 
 
 func load_environment(env_id: String) -> void:
-	if env_id == "story_penthouse":
-		current_env = "story_penthouse"
-		_RunConfig.selected_story_level = "story_penthouse"
+	if _RunConfig.STORY_LEVELS.has(env_id):
+		current_env = env_id
+		_RunConfig.selected_story_level = env_id
 	else:
 		current_env = env_id if _RunConfig.ENVIRONMENTS.has(env_id) else "dockyard"
 		_RunConfig.selected_env = current_env
@@ -922,6 +1008,10 @@ func load_environment(env_id: String) -> void:
 	match current_env:
 		"story_penthouse":
 			_story_data = _StoryPenthouse.build(_world_root)
+		"story_citadel":
+			_story_data = _StoryCitadel.build(_world_root)
+		"story_rooftops":
+			_story_data = _StoryRooftops.build(_world_root)
 		"tutorial":
 			_story_data = {}
 			_build_tutorial(_world_root)
@@ -1177,7 +1267,7 @@ func _apply_ledger_stolen_visuals(instant: bool) -> void:
 	if lnode is Node3D and is_instance_valid(lnode):
 		(lnode as Node3D).visible = false
 	var bmat: Variant = _story_data.get("ledger_beacon_mat", null)
-	if bmat is StandardMaterial3D:
+	if bmat is StandardMaterial3D and not is_citadel():
 		var sm := bmat as StandardMaterial3D
 		sm.albedo_color = Color(1.0, 0.22, 0.18, 0.72)
 		sm.emission = Color(1.0, 0.22, 0.18)
@@ -1217,6 +1307,12 @@ func _complete_ledger_heist() -> void:
 		if player.has_method("_play"):
 			player.call("_play", "execute", 1.12, -3.5)
 	var hud_root := get_node_or_null("HUD/Root")
+	if is_citadel():
+		if hud_root and hud_root.has_method("show_story_callout"):
+			hud_root.call("show_story_callout", "CIPHER SECURED", 2.4)
+		_start_vault_ending()
+		save_current_game()
+		return
 	if hud_root and hud_root.has_method("show_story_callout"):
 		hud_root.call("show_story_callout", "LEDGER STOLEN — FIGHT TO THE SKYBRIDGE HELIPAD!", 4.2)
 	if _director:
@@ -1302,6 +1398,11 @@ func _process(_delta: float) -> void:
 		var p3 := player as Node3D
 		if p3 == null:
 			return
+		if _ending_t >= 0.0:
+			_tick_vault_ending(real_dt, p3)
+			return
+		if bool(_story_data.get("edge_guard", false)):
+			_track_footing(p3, real_dt)
 		if _director and _director.tick(real_dt, p3):
 			save_current_game()
 		if not story_ledger_stolen:
@@ -1319,7 +1420,7 @@ func _process(_delta: float) -> void:
 		else:
 			story_near_ledger = false
 		var goal_pos: Vector3 = _story_data.get("goal_pos", Vector3(0.0, 0.55, -98.0)) as Vector3
-		if story_ledger_stolen and p3.global_position.distance_to(goal_pos) < 5.6:
+		if story_ledger_stolen and not is_citadel() and p3.global_position.distance_to(goal_pos) < 5.6:
 			story_complete = true
 			score += 500
 			save_current_game()
@@ -1351,6 +1452,206 @@ func _step_gate_animations(real_dt: float) -> void:
 			_ArenaProps.set_chamber_gate_state(g, next_t, bool(g.get("open", false)))
 
 
+## Mission 03: remember solid footing; a fall into the street rewinds Nocturne to it.
+func _track_footing(p3: Node3D, dt: float) -> void:
+	_recall_cd = maxf(0.0, _recall_cd - dt)
+	if p3.global_position.y < -12.0:
+		if _recall_cd > 0.0:
+			return
+		_recall_cd = 1.0
+		var hp := float(p3.get("health")) - 20.0
+		p3.set("health", maxf(1.0, hp))
+		p3.global_position = _last_safe + Vector3(0.0, 0.3, 0.0)
+		p3.set("velocity", Vector3.ZERO)
+		p3.set("_prev_phys_pos", p3.global_position)
+		p3.set("_curr_phys_pos", p3.global_position)
+		p3.call("notify_shootdodge_landed")
+		Fx.time_stop_wave(self, p3.global_position + Vector3(0.0, 1.0, 0.0), Color(0.4, 0.85, 1.0, 0.8), 6.0)
+		if p3.has_method("_play"):
+			p3.call("_play", "deny", 0.7, -4.0)
+		var hud_root := get_node_or_null("HUD/Root")
+		if hud_root and hud_root.has_method("show_story_callout"):
+			hud_root.call("show_story_callout", "STASIS RECALL — REWOUND TO SOLID GROUND (-20)", 2.2)
+		return
+	if bool(p3.call("is_on_floor")) and not bool(p3.get("on_ladder")) and p3.global_position.y > -4.0:
+		_last_safe = p3.global_position
+
+
+func _reset_mission_extras() -> void:
+	story_alarm_raised = false
+	_ending_t = -1.0
+	_ending_step = 0
+	if not _rival.is_empty() and is_instance_valid(_rival.get("root")):
+		(_rival["root"] as Node).queue_free()
+	_rival = {}
+	if _gas and is_instance_valid(_gas):
+		_gas.queue_free()
+	_gas = null
+
+
+## Mission 02: the first guard to raise the alarm rings the citadel bells.
+func story_alarm(_enc: int) -> void:
+	if not is_story() or not bool(_story_data.get("global_alarm", false)) or story_alarm_raised or _ending_t >= 0.0:
+		return
+	_apply_alarm(false)
+	save_current_game()
+
+
+func _apply_alarm(instant: bool) -> void:
+	story_alarm_raised = true
+	if _director:
+		_director.set_global_alarm()
+	# Anyone still on station is jumpy from now on.
+	for n in get_tree().get_nodes_in_group("enemy"):
+		if is_instance_valid(n) and not bool(n.get("dead")):
+			n.set("notice_mult", 2.4)
+	var gates: Array = _story_data.get("alarm_gates", [])
+	for g in gates:
+		if not (g is Node3D) or not is_instance_valid(g):
+			continue
+		var gn := g as Node3D
+		if instant:
+			gn.position.y = 0.0
+		else:
+			var tw := create_tween()
+			tw.tween_interval(randf_range(0.2, 0.8))
+			tw.tween_property(gn, "position:y", 0.0, 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+	if instant:
+		return
+	var hud_root := get_node_or_null("HUD/Root")
+	if hud_root and hud_root.has_method("show_story_callout"):
+		hud_root.call("show_story_callout", "THE BELLS ARE RINGING — SIDE GATES BARRED, EVERY ROOM ON ALERT", 4.0)
+	_toll_bell(5)
+
+
+func _toll_bell(times: int) -> void:
+	var player := get_tree().get_first_node_in_group("player")
+	var bell: Variant = _story_data.get("bell_node", null)
+	for i in times:
+		var t := get_tree().create_timer(float(i) * 1.7, true, false, true)
+		t.timeout.connect(func() -> void:
+			if not is_instance_valid(self) or not is_story():
+				return
+			if player and is_instance_valid(player) and player.has_method("_play"):
+				player.call("_play", "bell", randf_range(0.97, 1.02), -3.0)
+			if bell is Node3D and is_instance_valid(bell):
+				var bn := bell as Node3D
+				var sw := create_tween()
+				sw.tween_property(bn, "rotation:z", 0.42, 0.4).set_trans(Tween.TRANS_SINE)
+				sw.tween_property(bn, "rotation:z", -0.32, 0.7).set_trans(Tween.TRANS_SINE)
+				sw.tween_property(bn, "rotation:z", 0.0, 0.6).set_trans(Tween.TRANS_SINE)
+		)
+
+
+## Mission 02 ending: stasis gas floods the vault, the room stops, the rival walks in.
+func _start_vault_ending() -> void:
+	if _ending_t >= 0.0:
+		return
+	_ending_t = 0.0
+	_ending_step = 0
+	if _director:
+		_director.on_room_entered(999)
+	var center: Vector3 = _story_data.get("gas_center", Vector3(0.0, 0.0, -72.5)) as Vector3
+	var gsize: Vector2 = _story_data.get("gas_size", Vector2(27.0, 36.0)) as Vector2
+	_gas = MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = Vector3(gsize.x, 1.0, gsize.y)
+	var gm := StandardMaterial3D.new()
+	gm.albedo_color = Color(0.45, 0.85, 1.0, 0.0)
+	gm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	gm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	gm.emission_enabled = true
+	gm.emission = Color(0.3, 0.75, 1.0)
+	gm.emission_energy_multiplier = 0.6
+	bm.material = gm
+	_gas.mesh = bm
+	_gas.position = center + Vector3(0.0, 0.02, 0.0)
+	_gas.scale = Vector3(1.0, 0.04, 1.0)
+	_world_root.add_child(_gas)
+	var player := get_tree().get_first_node_in_group("player")
+	if player and player.has_method("_play"):
+		player.call("_play", "gas_hiss", 1.0, -4.0)
+	for vp in (_story_data.get("vents", []) as Array):
+		if vp is Vector3:
+			Fx.gel_burst(self, vp as Vector3)
+
+
+func _tick_vault_ending(dt: float, p3: Node3D) -> void:
+	_ending_t += dt
+	var t := _ending_t
+	var center: Vector3 = _story_data.get("gas_center", Vector3(0.0, 0.0, -72.5)) as Vector3
+	if _gas and is_instance_valid(_gas):
+		var fill := clampf(t / 2.6, 0.0, 1.0)
+		fill = 1.0 - pow(1.0 - fill, 2.0)
+		_gas.scale.y = maxf(0.04, fill * 3.4)
+		_gas.position.y = _gas.scale.y * 0.5
+		var gmat := (_gas.mesh as BoxMesh).material as StandardMaterial3D
+		gmat.albedo_color.a = 0.10 + 0.08 * fill + 0.02 * sin(t * 2.0)
+	var hud_root := get_node_or_null("HUD/Root")
+	if _ending_step == 0 and t >= 0.9:
+		_ending_step = 1
+		# The room stops. Every guard is caught mid-step.
+		Fx.time_stop_wave(self, center + Vector3(0.0, 1.2, 0.0), Color(0.4, 0.85, 1.0, 0.8), 16.0)
+		for n in get_tree().get_nodes_in_group("enemy"):
+			if is_instance_valid(n) and not bool(n.get("dead")):
+				n.call("brace_for_melee", 999.0)
+				n.set("dormant", false)
+				(n as Node).set_physics_process(false)
+		for b in get_tree().get_nodes_in_group("enemy_bullet"):
+			if is_instance_valid(b):
+				(b as Node).set_process(false)
+				(b as Node).set_physics_process(false)
+		if hud_root and hud_root.has_method("show_story_callout"):
+			hud_root.call("show_story_callout", "STASIS GAS — EVERYTHING HAS STOPPED. EXCEPT YOU.", 3.2)
+	elif _ending_step == 1 and t >= 3.4:
+		_ending_step = 2
+		_rival = _StoryCitadel.build_rival(_world_root)
+		var rs: Vector3 = _story_data.get("rival_spawn", Vector3(0.0, 0.1, -95.0)) as Vector3
+		(_rival["root"] as Node3D).global_position = rs
+		p3.set("cutscene_lock", true)
+	elif _ending_step == 2:
+		# Walk out of the vault door to stand a few metres in front of Nocturne.
+		var root := _rival.get("root") as Node3D
+		if root and is_instance_valid(root):
+			var to := p3.global_position - root.global_position
+			to.y = 0.0
+			var dist := to.length()
+			var walking := dist > 4.2
+			if walking:
+				root.global_position += to.normalized() * minf(1.7 * dt, dist - 4.2)
+			root.rotation.y = atan2(-to.x, -to.z)
+			var ph := t * 6.2
+			var sw := sin(ph) * (24.0 if walking else 0.0)
+			for k in [["left_leg", 1.0], ["right_leg", -1.0], ["left_arm", -0.6], ["right_arm", 0.6]]:
+				var part: Variant = _rival.get(k[0], null)
+				if part is Node3D:
+					(part as Node3D).rotation_degrees.x = lerpf((part as Node3D).rotation_degrees.x, sw * float(k[1]), 1.0 - exp(-10.0 * dt))
+			var body := _rival.get("body") as Node3D
+			if body:
+				body.position.y = absf(sin(ph)) * 0.04 if walking else 0.0
+			# Turn Nocturne to face them.
+			var face := root.global_position - p3.global_position
+			p3.set("yaw", lerp_angle(float(p3.get("yaw")), atan2(-face.x, -face.z), 1.0 - exp(-4.0 * dt)))
+			if not walking:
+				_ending_step = 3
+				_ending_t = 100.0
+				if hud_root and hud_root.has_method("show_story_callout"):
+					hud_root.call("show_story_callout", "\"You're not the only one who can stop the clock, Nocturne.\"", 3.6)
+	elif _ending_step == 3 and t >= 104.0:
+		_ending_step = 4
+		if hud_root and hud_root.has_method("show_story_callout"):
+			hud_root.call("show_story_callout", "\"Keep the cipher warm for me. We'll meet properly soon.\"", 3.4)
+	elif _ending_step == 4 and t >= 108.0:
+		_ending_step = 5
+		p3.set("cutscene_lock", false)
+		story_complete = true
+		score += 500 + (750 if not story_alarm_raised else 0)
+		save_current_game()
+		Engine.time_scale = 1.0
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
 func spawn_story_unit(raw_kind: String, pos: Vector3, diff_wave: int, enc_idx: int, dormant: bool, look: Vector3, patrol: Array) -> Node:
 	var kind_id := "rifleman" if (raw_kind == "trooper" or raw_kind.is_empty()) else raw_kind
 	var enemy := ENEMY_SCENE.instantiate() as Enemy
@@ -1362,6 +1663,11 @@ func spawn_story_unit(raw_kind: String, pos: Vector3, diff_wave: int, enc_idx: i
 		enemy.face_point(look)
 	if dormant:
 		enemy.set_dormant(look, patrol)
+	if _story_data.has("sight_range"):
+		enemy.sight_range = float(_story_data["sight_range"])
+	if story_alarm_raised:
+		enemy.notice_mult = 2.4
+	enemy.edge_guard = bool(_story_data.get("edge_guard", false))
 	enemy.died.connect(_on_enemy_died)
 	if in_main_menu:
 		enemy.visible = false
@@ -1382,6 +1688,8 @@ func story_route_goal(from: Vector3, to: Vector3, bias: float) -> Variant:
 
 func _story_flags() -> Dictionary:
 	var flags := _story_triggered.duplicate(true)
+	if story_alarm_raised:
+		flags["alarm"] = true
 	if _director:
 		_director.flags_into(flags)
 	return flags

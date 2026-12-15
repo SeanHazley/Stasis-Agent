@@ -39,6 +39,7 @@ var _last_drag_x := 0.0
 var _save_summary: Dictionary = {}
 var _load_notice_t: float = 0.0
 var _load_notice_msg: String = ""
+var _story_index := 0
 
 
 func _ready() -> void:
@@ -161,7 +162,7 @@ func _root_items() -> Array[Dictionary]:
 		cont_sub = _load_notice_msg
 	return [
 		{"id": "new", "label": "NEW RUN", "sub": "Clear all 10 waves in a theatre to earn rewards", "enabled": true},
-		{"id": "story", "label": "STORY MODE", "sub": "Mission 01 · The Penthouse Job (Upper Spires)", "enabled": true},
+		{"id": "story", "label": "STORY MODE", "sub": "Three missions · Penthouse Job · Ashen Citadel · Meridian Skyline", "enabled": true},
 		{"id": "continue", "label": "CONTINUE", "sub": cont_sub, "enabled": has_save},
 		{"id": "tutorial", "label": "TUTORIAL", "sub": "Six guided drills in the training bay", "enabled": true},
 		{"id": "operative", "label": "OPERATIVE", "sub": "Tailor Nocturne's coat, trim, hair & gear", "enabled": true},
@@ -313,8 +314,14 @@ func _handle_key(k: Key) -> bool:
 					_play_ui_sfx("deny", 0.85, -8.0)
 				return true
 		"story":
+			if k == KEY_UP or k == KEY_W or k == KEY_DOWN or k == KEY_S:
+				var step := -1 if (k == KEY_UP or k == KEY_W) else 1
+				_story_index = posmod(_story_index + step, _RunConfig.STORY_ORDER.size())
+				_play_ui_sfx("tag", 1.3, -14.0)
+				queue_redraw()
+				return true
 			if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
-				start_story_mode()
+				start_story_mode(_RunConfig.STORY_ORDER[_story_index])
 				return true
 		"tutorial":
 			if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
@@ -484,7 +491,10 @@ func _handle_zone_click(z: Dictionary) -> void:
 		"new_game", "start_run":
 			start_new_game()
 		"start_story":
-			start_story_mode()
+			start_story_mode(_RunConfig.STORY_ORDER[_story_index])
+		"pick_story":
+			_story_index = int(z.get("index", 0))
+			queue_redraw()
 		"start_tutorial":
 			start_tutorial()
 		"load_game":
@@ -955,50 +965,46 @@ func _draw_controls_page(px: float, w: float, h: float, a: float) -> void:
 	K.key_row(self, px + 190.0, h - 28.0, [["ESC", "BACK"]], K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
 
 
-const STORY_BEATS := [
-	["SKYLINE ARRIVAL", "Infiltrate the Upper Spires gala terrace under the midnight skyline."],
-	["GRAND GALA BALLROOM", "Fight Syndicate security across marble columns, bars & chandeliers."],
-	["STEAL THE LEDGER", "Breach the Host's Study and claim the Vault Ledger [E] to trip the alarm."],
-	["HELIPAD EXFILTRATION", "Push across the illuminated Skybridge to reach the Extraction VTOL."],
-]
 
 
 func _draw_story_page(px: float, _w: float, h: float, a: float) -> void:
 	_page_header(px, a, "02", "STORY MODE", "LINEAR CAMPAIGN  ·  OPERATIVE NOCTURNE")
 	var col_w := 430.0
-	var spec := _RunConfig.get_story_spec("story_penthouse")
-	var acc: Color = spec.get("accent", Color(0.92, 0.72, 0.36))
+	var order: Array[String] = _RunConfig.STORY_ORDER
+	_story_index = clampi(_story_index, 0, order.size() - 1)
+	var y := 154.0
+	for i in order.size():
+		var spec := _RunConfig.get_story_spec(order[i])
+		var acc: Color = spec.get("accent", Color(0.92, 0.72, 0.36))
+		var sel := i == _story_index
+		var ch := 132.0 if sel else 58.0
+		var cr := Rect2(px - 18.0, y, col_w + 18.0, ch)
+		K.plate(self, cr, K.alpha(K.INK_2 if sel else K.INK, (0.92 if sel else 0.62) * a), K.alpha(acc if sel else K.LINE, a), 10.0, 1.3 if sel else 1.0)
+		if sel:
+			draw_rect(Rect2(cr.position.x, cr.position.y + 10.0, 3.0, cr.size.y - 10.0), K.alpha(acc, a))
+		K.text(self, K.mono(), Vector2(px, y + 24.0), "%02d" % (i + 1), 11, K.alpha(acc if sel else K.FAINT, a))
+		var name_full := str(spec.get("name", ""))
+		var short_name := name_full.split("// ")[1] if name_full.contains("// ") else name_full
+		K.text(self, K.display(), Vector2(px + 30.0, y + 26.0), short_name, 19 if sel else 16, K.alpha(K.BONE if sel else K.DIM, a))
+		K.text(self, K.tracked(), Vector2(px + 31.0, y + 44.0), str(spec.get("location", "")), 9, K.alpha(acc if sel else K.FAINT, a))
+		if sel:
+			K.paragraph(self, K.display(), Vector2(px + 30.0, y + 66.0), str(spec.get("description", "")), 12, K.alpha(K.DIM, a), col_w - 42.0, 15.0, 4)
+		_click_zones.append({"id": "mm_story_%d" % i, "kind": "pick_story", "index": i, "rect": cr})
+		y += ch + 8.0
 
-	# Mission briefing header card
-	var cr := Rect2(px - 18.0, 154.0, col_w + 18.0, 114.0)
-	K.plate(self, cr, K.alpha(K.INK_2, 0.90 * a), K.alpha(acc, a), 10.0, 1.3)
-	draw_rect(Rect2(cr.position.x, cr.position.y + 10.0, 3.0, cr.size.y - 10.0), K.alpha(acc, a))
-	K.text(self, K.mono(), Vector2(px, 178.0), "01", 11, K.alpha(acc, a))
-	K.text(self, K.display(), Vector2(px + 30.0, 180.0), str(spec.get("name", "MISSION 01 // THE PENTHOUSE JOB")), 19, K.alpha(K.BONE, a))
-	K.text(self, K.tracked(), Vector2(px + 31.0, 198.0), str(spec.get("location", "UPPER SPIRES  ·  SOVEREIGN GALA PENTHOUSE")), 9, K.alpha(acc, a))
-	K.paragraph(self, K.display(), Vector2(px + 30.0, 218.0), str(spec.get("description", "")), 12, K.alpha(K.DIM, a), col_w - 42.0, 15.0, 3)
-
-	# 4 Mission progression beats
-	var y := 282.0
-	for i in STORY_BEATS.size():
-		var b: Array = STORY_BEATS[i]
-		var r := Rect2(px - 18.0, y, col_w + 18.0, 56.0)
-		K.plate(self, r, K.alpha(K.INK, 0.62 * a), K.alpha(K.LINE, a), 8.0, 1.0)
-		K.text(self, K.mono(), Vector2(px, y + 22.0), "%02d" % (i + 1), 11, K.alpha(acc, a))
-		K.text(self, K.display(), Vector2(px + 30.0, y + 23.0), str(b[0]), 16, K.alpha(K.BONE, a))
-		K.text(self, K.display(), Vector2(px + 30.0, y + 42.0), str(b[1]), 11, K.alpha(K.DIM, a))
-		y += 62.0
-
+	var sel_spec := _RunConfig.get_story_spec(order[_story_index])
+	var sacc: Color = sel_spec.get("accent", Color(0.92, 0.72, 0.36))
 	var br := Rect2(px - 18.0, maxf(y + 14.0, h - 150.0), col_w + 18.0, 62.0)
 	var bh := _hover_zone == "mm_start_story"
 	var pulse := 0.5 + 0.5 * sin(_clock_t * 3.2)
-	K.plate(self, br, K.alpha(acc.darkened(0.42 if bh else 0.58), 0.95 * a), K.alpha(acc, a), 12.0, 1.6)
-	K.text(self, K.wide(), Vector2(br.position.x + 28.0, br.position.y + 32.0), "BEGIN MISSION 01", 22, K.alpha(K.BONE, a))
+	var code := str(sel_spec.get("mission_code", "MISSION"))
+	K.plate(self, br, K.alpha(sacc.darkened(0.42 if bh else 0.58), 0.95 * a), K.alpha(sacc, a), 12.0, 1.6)
+	K.text(self, K.wide(), Vector2(br.position.x + 28.0, br.position.y + 32.0), "BEGIN %s" % code, 22, K.alpha(K.BONE, a))
 	K.text(self, K.tracked(), Vector2(br.position.x + 29.0, br.position.y + 50.0), "DEPLOY AS NOCTURNE  ·  AUTO-SAVE AT CHECKPOINTS", 9, K.alpha(K.BONE, 0.78 * a))
 	K.keycap(self, Vector2(br.end.x - 70.0, br.position.y + 38.0), "ENTER", 10, K.alpha(K.BONE, a))
 	K.diamond(self, Vector2(br.end.x - 86.0, br.position.y + 31.0), 4.0, K.alpha(K.BONE, (0.4 + 0.6 * pulse) * a))
 	_click_zones.append({"id": "mm_start_story", "kind": "start_story", "rect": br})
-	K.key_row(self, px + 190.0, h - 28.0, [["ENTER", "LAUNCH MISSION 01"], ["ESC", "BACK"]], K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
+	K.key_row(self, px + 190.0, h - 28.0, [["↑↓", "MISSION"], ["ENTER", "LAUNCH"], ["ESC", "BACK"]], K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
 
 
 const TUTORIAL_DRILLS := [

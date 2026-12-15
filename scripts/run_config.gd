@@ -8,7 +8,7 @@ const MAX_WAVES: int = 10
 
 const CHAR_ORDER: Array[String] = ["vampire"]
 
-const STORY_ORDER: Array[String] = ["story_penthouse"]
+const STORY_ORDER: Array[String] = ["story_penthouse", "story_citadel", "story_rooftops"]
 
 const STORY_LEVELS: Dictionary = {
 	"story_penthouse": {
@@ -18,6 +18,22 @@ const STORY_LEVELS: Dictionary = {
 		"location": "STORY MODE // UPPER SPIRES SOVEREIGN GALA",
 		"description": "Infiltrate a private penthouse gala high in the Upper Spires as Nocturne. Breach the marble ballroom and velvet gallery, fight through syndicate security, steal the Vault Ledger from the Host's Study, and exfiltrate via the Skybridge Helipad.",
 		"accent": Color(0.92, 0.72, 0.36),
+	},
+	"story_citadel": {
+		"id": "story_citadel",
+		"mission_code": "MISSION 02",
+		"name": "MISSION 02 // ASHEN CITADEL",
+		"location": "STORY MODE // FORTRESS-MONASTERY AT DUSK",
+		"description": "A quiet infiltration. Slip past patrols through the courtyard, chapel and scriptorium to take the Archive Cipher from the vault. Get seen and the bells ring: side gates drop and every room goes on alert.",
+		"accent": Color(0.94, 0.56, 0.32),
+	},
+	"story_rooftops": {
+		"id": "story_rooftops",
+		"mission_code": "MISSION 03",
+		"name": "MISSION 03 // MERIDIAN SKYLINE",
+		"location": "STORY MODE // ROOFTOPS AT DAWN",
+		"description": "Run the Meridian Skyline to the helipad across eleven rooftops. Time leap the gaps, climb ladders and fire escapes, cross on boards — and keep moving while squads pour out of the stairwells.",
+		"accent": Color(0.46, 0.74, 0.98),
 	},
 }
 

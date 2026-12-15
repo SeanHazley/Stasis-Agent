@@ -22,6 +22,8 @@ var _st: Array[Dictionary] = []
 var _queue: Array[Dictionary] = []
 var _clock := 0.0
 var _last_spawn := -99.0
+## Mission 02 rule: once the bells ring, every room Nocturne walks into is already on alert.
+var _global_alarm := false
 
 
 func setup(match_node: Node, data: Dictionary, flags: Dictionary) -> void:
@@ -125,6 +127,18 @@ func raise_alarm(i: int) -> void:
 		return
 	s["alerted"] = true
 	s["alert_t"] = _clock
+	if not _global_alarm and _m and _m.has_method("story_alarm"):
+		_m.call("story_alarm", i)
+
+
+func set_global_alarm() -> void:
+	if _global_alarm:
+		return
+	_global_alarm = true
+	for i in _st.size():
+		var s := _st[i]
+		if bool(s["primed"]) and bool(s["entered"]) and not bool(s["cleared"]):
+			raise_alarm(i)
 
 
 ## Called when an enemy notices Nocturne (or is shot). Warn nearby guards, staggered
@@ -161,7 +175,7 @@ func on_enemy_died(enemy: Node3D) -> void:
 
 func on_room_entered(i: int) -> void:
 	# Pursuers from rooms the player has pushed past stop calling for more backup.
-	for j in i:
+	for j in mini(i, _encs.size()):
 		var e: Dictionary = _encs[j]
 		if bool(e.get("manual", false)):
 			continue
@@ -209,6 +223,9 @@ func tick(dt: float, player: Node3D) -> bool:
 			if bool(s["primed"]) and not bool(s["entered"]) and pz <= float(e.get("room_z", 999.0)):
 				s["entered"] = true
 				on_room_entered(i)
+				if _global_alarm:
+					raise_alarm(i)
+					_ripple(player.global_position, 60.0, 0.6)
 				changed = true
 		if not bool(s["primed"]):
 			continue

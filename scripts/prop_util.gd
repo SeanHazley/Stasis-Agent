@@ -61,6 +61,11 @@ static func _mesh_inst(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3 =
 	if not node_name.is_empty():
 		mi.name = node_name
 	if mat:
+		# Body meshes are cached and shared: if another figure already painted this one
+		# a different colour, paint a copy instead of recolouring them.
+		var existing := mesh.surface_get_material(0)
+		if existing != null and existing != mat:
+			mesh = mesh.duplicate() as Mesh
 		mesh.surface_set_material(0, mat)
 	mi.mesh = mesh
 	mi.position = pos

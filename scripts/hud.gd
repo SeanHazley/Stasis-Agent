@@ -15,6 +15,7 @@ var match_node: Node = null
 
 var _main_menu: Control
 var _cutscene: Control
+var _cutscene_level := "story_penthouse"
 
 var _intro := 0.0
 var _callout_text := ""
@@ -235,12 +236,18 @@ func _is_cutscene_active() -> bool:
 	return match_node != null and bool(match_node.get("cutscene_active"))
 
 
-func start_story_cutscene(_level_id: String = "story_penthouse") -> void:
+func start_story_cutscene(level_id: String = "story_penthouse") -> void:
 	if _cutscene == null:
 		return
 	menu_open = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_cutscene.call("start", _StoryCutscene.MISSION1_DIALOGUE, "MISSION 01 // THE PENTHOUSE JOB")
+	_cutscene_level = level_id
+	if level_id == "story_citadel":
+		_cutscene.call("start", _StoryCutscene.MISSION2_DIALOGUE, "MISSION 02 // ASHEN CITADEL")
+	elif level_id == "story_rooftops":
+		_cutscene.call("start", _StoryCutscene.MISSION3_DIALOGUE, "MISSION 03 // MERIDIAN SKYLINE")
+	else:
+		_cutscene.call("start", _StoryCutscene.MISSION1_DIALOGUE, "MISSION 01 // THE PENTHOUSE JOB")
 	queue_redraw()
 
 
@@ -253,7 +260,12 @@ func stop_story_cutscene() -> void:
 func _on_cutscene_finished(_skipped: bool) -> void:
 	if match_node and match_node.has_method("end_story_cutscene"):
 		match_node.call("end_story_cutscene", _skipped)
-	_callout("MISSION 01 LIVE  —  BREACH THE GRAND BALLROOM", 2.8, K.BRASS)
+	if _cutscene_level == "story_citadel":
+		_callout("MISSION 02 LIVE  —  STAY UNSEEN", 2.8, K.BRASS)
+	elif _cutscene_level == "story_rooftops":
+		_callout("MISSION 03 LIVE  —  MIND THE GAPS", 2.8, K.BRASS)
+	else:
+		_callout("MISSION 01 LIVE  —  BREACH THE GRAND BALLROOM", 2.8, K.BRASS)
 	queue_redraw()
 
 
@@ -316,7 +328,7 @@ func _input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed and not event.echo:
 			var ck := (event as InputEventKey).keycode
 			if ck == KEY_R and match_node and match_node.has_method("start_story_mode"):
-				match_node.call("start_story_mode", "story_penthouse")
+				match_node.call("start_story_mode", str(match_node.get("current_env")))
 				_mark_input_handled()
 				return
 			elif ck == KEY_M:
@@ -1687,7 +1699,9 @@ func _draw_top_cluster() -> void:
 	if _is_story():
 		var gala_gold := Color(0.92, 0.72, 0.36)
 		K.text(self, K.tracked(), Vector2(36.0, 36.0), "STORY MODE  ·  NOCTURNE", 10, gala_gold)
-		K.text_shadow(self, K.mono(), Vector2(34.0, 68.0), "M.01", 30, K.BONE)
+		var cur_env := str(match_node.get("current_env"))
+		var m_code := "M.02" if cur_env == "story_citadel" else ("M.03" if cur_env == "story_rooftops" else "M.01")
+		K.text_shadow(self, K.mono(), Vector2(34.0, 68.0), m_code, 30, K.BONE)
 		var sx := 148.0
 		K.text(self, K.tracked(), Vector2(sx, 46.0), "SCORE", 9, K.DIM)
 		K.text_shadow(self, K.mono(), Vector2(sx, 66.0), K.group_digits(score_num), 18, K.BONE)
@@ -1946,7 +1960,7 @@ func _context_hints() -> Array:
 			return [["R", "RELOAD MAGAZINE"]] if r_now != 0 else [["1-2", "SWITCH GUN  —  NO RESERVE AMMO"]]
 	if _is_story():
 		if match_node and bool(match_node.get("story_near_ledger")) and not bool(match_node.get("story_ledger_stolen")):
-			return [["E", "STEAL SYNDICATE LEDGER"]]
+			return [["E", "TAKE THE CIPHER" if str(match_node.get("current_env")) == "story_citadel" else "STEAL SYNDICATE LEDGER"]]
 	if _is_advancing_chamber():
 		var next_ch := str(_chamber_info.get("next_name", "NEXT SECTOR"))
 		var adv_hints: Array = [["TAB", "ARMORY"], ["ENTER", "LAUNCH %s" % next_ch]]
@@ -2037,8 +2051,10 @@ func _draw_story_hud() -> void:
 	var dist_m := int(round(float(info.get("distance_m", 0.0))))
 	var ledger_m := int(round(float(info.get("ledger_dist_m", 0.0))))
 	var guards_alive := int(info.get("guards_alive", 0))
+	var lb: Dictionary = info.get("labels", {})
+	var citadel := str(match_node.get("current_env")) == "story_citadel"
 
-	# Top-center Mission 01 objective card
+	# Top-center mission objective card
 	var card_w := clampf(size.x - 680.0, 380.0, 540.0)
 	var cr := Rect2((size.x - card_w) * 0.5, 22.0, card_w, 86.0)
 	K.plate(self, cr, K.alpha(K.INK, 0.86), K.alpha(K.CHRONO if stolen else accent, 0.76), 10.0)
@@ -2046,7 +2062,11 @@ func _draw_story_hud() -> void:
 	K.paragraph(self, K.display(), cr.position + Vector2(16.0, 44.0), str(info.get("objective", "")), 13, K.BONE, card_w - 32.0, 16.0, 2)
 	var stat_txt := ""
 	if complete:
-		stat_txt = "OBJECTIVE COMPLETE  ·  LEDGER SECURED & EXFILTRATED"
+		stat_txt = str(lb.get("complete_stat", "OBJECTIVE COMPLETE"))
+	elif str(match_node.get("current_env")) == "story_rooftops":
+		stat_txt = "HELIPAD: %dm   ·   HOSTILES: %d" % [dist_m, guards_alive]
+	elif citadel:
+		stat_txt = "%s: %dm   ·   %s" % [str(lb.get("item", "")), ledger_m, ("BELLS RINGING" if bool(info.get("alarm", false)) else "UNSEEN")]
 	elif not stolen:
 		stat_txt = "VAULT LEDGER: %dm   ·   SECURITY: %d" % [ledger_m, guards_alive]
 	else:
@@ -2055,7 +2075,7 @@ func _draw_story_hud() -> void:
 
 	# World-projected diamond waypoint (Vault Ledger before theft -> Extraction Helipad after theft)
 	var cam := get_viewport().get_camera_3d()
-	if cam and not complete:
+	if cam and not complete and not (citadel and stolen):
 		var wp: Vector3 = (info.get("goal_pos", Vector3(0.0, 0.55, -98.0)) as Vector3) if stolen else (info.get("ledger_pos", Vector3(0.0, 0.45, -64.0)) as Vector3)
 		var wp_world := wp + Vector3(0.0, 1.55, 0.0)
 		var rel := cam.global_transform.basis.inverse() * (wp_world - cam.global_position)
@@ -2067,7 +2087,7 @@ func _draw_story_hud() -> void:
 			K.diamond(self, clamped, 7.5, K.alpha(K.INK, 0.85))
 			K.diamond(self, clamped, 7.5, K.alpha(wcol, 0.95), false)
 			K.diamond(self, clamped, 3.0, K.alpha(K.BONE, pulse))
-			var wtag := ("EXFIL HELIPAD · %dm" % dist_m) if stolen else ("VAULT LEDGER · %dm" % ledger_m)
+			var wtag := ("%s · %dm" % [str(lb.get("goal", "EXFIL")), dist_m]) if stolen else ("%s · %dm" % [str(lb.get("item", "VAULT LEDGER")), ledger_m])
 			var wtw := K.text_w(K.tracked(), wtag, 9)
 			var pill := Rect2(clampf(clamped.x - wtw * 0.5 - 10.0, 20.0, size.x - wtw - 40.0), clamped.y - 30.0, wtw + 20.0, 18.0)
 			K.plate(self, pill, K.alpha(K.INK, 0.86), K.alpha(wcol, 0.78), 5.0, 1.0)
@@ -2080,19 +2100,19 @@ func _draw_story_hud() -> void:
 		var pr := Rect2((size.x - pw) * 0.5, py, pw, 48.0 if stealing else 34.0)
 		K.plate(self, pr, K.alpha(K.INK, 0.90), accent, 8.0, 1.3)
 		if stealing:
-			K.text(self, K.tracked(), Vector2(pr.position.x, pr.position.y + 19.0), "SECURING SYNDICATE LEDGER... %d%%" % int(round(heist_prog * 100.0)), 10, accent, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x)
+			K.text(self, K.tracked(), Vector2(pr.position.x, pr.position.y + 19.0), "%s... %d%%" % [str(lb.get("taking", "SECURING")), int(round(heist_prog * 100.0))], 10, accent, HORIZONTAL_ALIGNMENT_CENTER, pr.size.x)
 			var bar := Rect2(pr.position.x + 18.0, pr.position.y + 30.0, pr.size.x - 36.0, 7.0)
 			draw_rect(bar, K.alpha(K.LINE, 0.7))
 			draw_rect(Rect2(bar.position, Vector2(bar.size.x * clampf(heist_prog, 0.0, 1.0), bar.size.y)), accent)
 		else:
-			K.key_row(self, pr.get_center().x, pr.position.y + 21.0, [["E", "STEAL SYNDICATE LEDGER"]], K.BONE, accent, 11)
+			K.key_row(self, pr.get_center().x, pr.position.y + 21.0, [["E", str(lb.get("take", "TAKE"))]], K.BONE, accent, 11)
 
 	# Mission 01 Victory overlay
 	if complete:
 		var vr := Rect2((size.x - 500.0) * 0.5, size.y * 0.34, 500.0, 182.0)
 		K.plate(self, vr, K.alpha(K.INK, 0.95), accent, 14.0, 1.8)
-		draw_string(K.wide(), Vector2(vr.position.x, vr.position.y + 48.0), "MISSION 01 COMPLETE", HORIZONTAL_ALIGNMENT_CENTER, vr.size.x, 26, accent)
-		draw_string(K.display(), Vector2(vr.position.x, vr.position.y + 78.0), "Nocturne escaped the Upper Spires with the Syndicate Ledger.", HORIZONTAL_ALIGNMENT_CENTER, vr.size.x, 14, K.BONE)
+		draw_string(K.wide(), Vector2(vr.position.x, vr.position.y + 48.0), str(lb.get("complete_title", "MISSION COMPLETE")), HORIZONTAL_ALIGNMENT_CENTER, vr.size.x, 26, accent)
+		draw_string(K.display(), Vector2(vr.position.x, vr.position.y + 78.0), str(lb.get("complete_line", "")), HORIZONTAL_ALIGNMENT_CENTER, vr.size.x, 14, K.BONE)
 		var score_num := int(match_node.get("score")) if match_node else 0
 		draw_string(K.mono(), Vector2(vr.position.x, vr.position.y + 104.0), "SCORE  %s" % K.group_digits(score_num), HORIZONTAL_ALIGNMENT_CENTER, vr.size.x, 13, K.CHRONO)
 		var bw := 204.0

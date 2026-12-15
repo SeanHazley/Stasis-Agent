@@ -105,6 +105,8 @@ var cover_peek_dir := 0.0
 var crouch_blend := 0.0
 var leap_phase := "none"
 var menu_open := false
+## Scripted moment (story endings): no control, but the world and camera keep running.
+var cutscene_lock := false
 var in_main_menu := false
 var menu_preview_yaw := PI - 0.34
 var menu_cam_stage := "main"
@@ -457,6 +459,7 @@ func reset_for_run(spawn_pos: Vector3) -> void:
 	aiming = false
 	in_main_menu = false
 	menu_open = false
+	cutscene_lock = false
 	Engine.time_scale = 1.0
 	if is_inside_tree():
 		get_tree().set_meta("executing", false)
@@ -822,6 +825,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if menu_open:
 		return
+	if cutscene_lock and not event.is_action_pressed("ui_cancel"):
+		return
 	if event.is_action_pressed("ui_cancel"):
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -929,7 +934,11 @@ func _physics_process(delta: float) -> void:
 		return
 	_prev_phys_pos = global_position
 	if not dead:
-		if _melee_t >= 0.0:
+		if cutscene_lock:
+			velocity = Vector3(0.0, velocity.y - 20.0 * delta if not is_on_floor() else 0.0, 0.0)
+			move_and_slide()
+			rotation.y = yaw
+		elif _melee_t >= 0.0:
 			_melee_motion(delta)
 		else:
 			_move(delta)
@@ -952,7 +961,7 @@ func _process(delta: float) -> void:
 		_tick_melee(real)
 	gel_flash = move_toward(gel_flash, 0.0, real * 2.4)
 	leap_flash = move_toward(leap_flash, 0.0, real * 2.0)
-	var want_aim := not dead and not in_main_menu and not menu_open and not reloading and _melee_t < 0.0 and Input.is_action_pressed("aim") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
+	var want_aim := not dead and not in_main_menu and not menu_open and not reloading and _melee_t < 0.0 and not cutscene_lock and Input.is_action_pressed("aim") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	aiming = want_aim
 	if (aiming or executing) and in_cover:
 		_cover_peek_t = maxf(_cover_peek_t, 0.10)
@@ -1654,6 +1663,8 @@ func _move(delta: float) -> void:
 	if in_cover:
 		_move_in_cover(delta, step)
 		return
+	if _ladder_climb(step):
+		return
 	if not is_on_floor():
 		velocity.y -= 22.0 * step
 	elif Input.is_action_just_pressed("jump") and not prone:
@@ -2169,7 +2180,7 @@ func stand_up() -> void:
 
 
 func attack_allowed() -> bool:
-	return not dead and _shot_cd <= 0.0 and _melee_t < 0.0
+	return not dead and _shot_cd <= 0.0 and _melee_t < 0.0 and not cutscene_lock
 
 
 func _effective_execute_range() -> float:
@@ -2387,6 +2398,59 @@ func try_takedown() -> bool:
 		victim.call("brace_for_melee", MELEE_WINDUP + MELEE_STRIKE + 0.2)
 	_play("melee_swing", randf_range(0.92, 1.1), -6.0)
 	return true
+
+
+## Story levels can list ladders: {pos: base at the wall face, normal: out from the wall,
+## top: roof height}. Push toward the wall to climb, away to climb down, release to cling.
+var on_ladder := false
+
+
+func _ladder_climb(step: float) -> bool:
+	on_ladder = false
+	var arena := get_tree().get_first_node_in_group("match")
+	if arena == null or not arena.has_method("is_story") or not bool(arena.call("is_story")):
+		return false
+	var data: Dictionary = arena.get("_story_data")
+	var ladders: Array = data.get("ladders", [])
+	if ladders.is_empty():
+		return false
+	var input_dir := Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var wish := _planar_right() * input_dir.x + _planar_forward() * (-input_dir.y)
+	for l in ladders:
+		var ld := l as Dictionary
+		var base: Vector3 = ld["pos"] as Vector3
+		var n: Vector3 = ld["normal"] as Vector3
+		var top := float(ld["top"])
+		var rel := global_position - base
+		var out := rel.x * n.x + rel.z * n.z
+		var side := rel.x * -n.z + rel.z * n.x
+		if absf(side) > 0.75 or out < -0.3 or out > 1.1:
+			continue
+		if global_position.y < base.y - 0.4 or global_position.y > top + 0.3:
+			continue
+		var toward := wish.dot(-n)
+		if global_position.y > top - 0.15 and is_on_floor() and toward > -0.4:
+			return false # standing on the roof by the ladder head
+		if toward > 0.35:
+			on_ladder = true
+			if global_position.y > top - 1.0:
+				# Haul up over the lip onto the roof.
+				velocity = -n * 3.4 + Vector3.UP * 3.2
+			else:
+				velocity = -n * 0.8 + Vector3.UP * 3.6
+				# Hug the ladder line.
+				velocity += Vector3(-n.z, 0.0, n.x) * (-side * 4.0)
+		elif toward < -0.35 and not is_on_floor():
+			on_ladder = true
+			velocity = Vector3(0.0, -3.4, 0.0) - n * 0.3
+		elif not is_on_floor() and global_position.y > base.y + 0.3:
+			on_ladder = true
+			velocity = -n * 0.3
+		else:
+			return false
+		move_and_slide()
+		return true
+	return false
 
 
 func is_meleeing() -> bool:
@@ -3617,7 +3681,7 @@ func _build_audio() -> void:
 		"tag", "deny", "shot", "headshot", "hurt", "execute",
 		"shot_pistol", "shot_smg", "shot_shotgun", "shot_magnum", "shot_rifle", "shot_coilgun",
 		"hit_confirm", "casing_clink", "dry_fire", "reload_start", "reload_finish",
-		"melee_swing", "melee_hit", "melee_punch"
+		"melee_swing", "melee_hit", "melee_punch", "bell", "gas_hiss"
 	]:
 		var stream := load("res://assets/sfx/%s.wav" % clip)
 		if stream:

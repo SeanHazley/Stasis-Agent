@@ -29,6 +29,33 @@ const SPEAKER_META := {
 	},
 }
 
+const MISSION3_DIALOGUE: Array[Dictionary] = [
+	{
+		"speaker": "sand",
+		"line": "They've locked down the streets. Your ride is on the Meridian tower helipad — go over the top.",
+	},
+	{
+		"speaker": "nocturne",
+		"line": "Rooftops it is. Mind the gaps.",
+	},
+]
+
+## Mission 02 briefing: short on purpose, this one is about the sneaking.
+const MISSION2_DIALOGUE: Array[Dictionary] = [
+	{
+		"speaker": "sand",
+		"line": "The ledger's encrypted. The cipher is in the archive vault under the Ashen Citadel — a monastery the Syndicate uses as a bank.",
+	},
+	{
+		"speaker": "nocturne",
+		"line": "Monks with rifles. Lovely.",
+	},
+	{
+		"speaker": "sand",
+		"line": "If they see you, they ring the bells and the whole citadel locks down. Stay in the shadows and you walk out with it.",
+	},
+]
+
 ## Placeholder Mission 01 opening dialogue — edit lines freely here.
 const MISSION1_DIALOGUE: Array[Dictionary] = [
 	{
