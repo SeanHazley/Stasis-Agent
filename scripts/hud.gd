@@ -109,7 +109,7 @@ func _bind_player() -> void:
 
 func _on_ammo_empty(weapon_id: String) -> void:
 	var spec: Dictionary = WeaponCatalog.WEAPONS.get(weapon_id, {})
-	_callout("%s EMPTY  —  SWITCH WEAPON [1-6] OR COLLECT GEL" % str(spec.get("short_name", weapon_id)).to_upper(), 1.8, K.SIGNAL)
+	_callout("%s EMPTY  —  SWITCH GUN [1-2] OR GRAB AMMO DROPS" % str(spec.get("short_name", weapon_id)).to_upper(), 1.8, K.SIGNAL)
 
 
 func show_story_callout(msg: String, duration: float = 3.2) -> void:
@@ -118,7 +118,7 @@ func show_story_callout(msg: String, duration: float = 3.2) -> void:
 
 func _on_story_weapon_picked(weapon_id: String) -> void:
 	var spec: Dictionary = WeaponCatalog.WEAPONS.get(weapon_id, {})
-	_callout("%s SCAVENGED  —  [1-6] SWITCH" % str(spec.get("name", weapon_id)).to_upper(), 3.2, K.BRASS)
+	_callout("%s SCAVENGED  —  [1-2] SWITCH" % str(spec.get("name", weapon_id)).to_upper(), 3.2, K.BRASS)
 
 
 func _callout(msg: String, t: float, col := K.BONE) -> void:
@@ -1808,7 +1808,7 @@ func _draw_center_feed() -> void:
 	# Control primer for the first seconds of a run.
 	var primer_a := clampf(1.0 - (_intro - 7.0) / 1.5, 0.0, 1.0) * clampf(1.0 - _fx_bar_h / 8.0, 0.0, 1.0)
 	if primer_a > 0.01 and not _is_tutorial() and not _is_story() and not _is_intermission() and not _is_advancing_chamber():
-		K.key_row(self, cx, 40.0, [["RMB", "AIM"], ["R", "RELOAD"], ["ALT", "MARK"], ["CTRL", "EXECUTE"], ["SPACE", "TIME LEAP"], ["ESC", "PAUSE"]], K.alpha(K.BONE, primer_a), K.alpha(K.DIM, primer_a), 10)
+		K.key_row(self, cx, 40.0, [["RMB", "AIM"], ["R", "RELOAD"], ["ALT", "MARK"], ["CTRL", "EXECUTE"], ["SPACE", "TIME LEAP"], ["MMB", "SHOULDER"], ["ESC", "PAUSE"]], K.alpha(K.BONE, primer_a), K.alpha(K.DIM, primer_a), 10)
 
 	# Wave banner.
 	if _banner_t > 0.0:
@@ -1943,7 +1943,7 @@ func _context_hints() -> Array:
 		var m_now := int(player.call("get_ammo_in_mag", eq_id))
 		var r_now := int(player.call("get_ammo_reserve", eq_id))
 		if m_now <= 0:
-			return [["R", "RELOAD MAGAZINE"]] if r_now != 0 else [["1-6", "SWITCH WEAPON  —  NO RESERVE AMMO"]]
+			return [["R", "RELOAD MAGAZINE"]] if r_now != 0 else [["1-2", "SWITCH GUN  —  NO RESERVE AMMO"]]
 	if _is_story():
 		if match_node and bool(match_node.get("story_near_ledger")) and not bool(match_node.get("story_ledger_stolen")):
 			return [["E", "STEAL SYNDICATE LEDGER"]]
@@ -2645,7 +2645,7 @@ func _draw_manual(w: float, h: float) -> void:
 		["R", "Reload magazine (Bio-Gels & takedowns resupply reserve)"],
 		["SPACE", "Time Leap: stop time, wind up, slow-motion dive"], ["X", "Dead-Eye Focus (hold) — slows the world"],
 		["ALT", "Mark a target (up to 3)"], ["CTRL", "Execute every red mark in one volley"], ["E", "Close-quarters takedown"],
-		["Q", "Take or leave cover"], ["C", "Crouch"], ["1–6", "Switch to an owned weapon"], ["TAB / B", "Armory"], ["F5", "Save run"],
+		["Q", "Take or leave cover"], ["C", "Crouch"], ["1–2", "Switch between your two guns"], ["TAB / B", "Armory"], ["F5", "Save run"],
 	]
 	var ry := y + 28.0
 	for r in rows:

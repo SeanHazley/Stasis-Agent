@@ -59,4 +59,8 @@ func _run() -> void:
 	mm.call("_go_page", "records")
 	await _wait(20)
 	await _shot("t08_records")
+	mm.call("_back")
+	mm.call("_go_page", "controls")
+	await _wait(20)
+	await _shot("t09_controls")
 	quit(0)

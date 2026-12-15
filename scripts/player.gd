@@ -301,10 +301,6 @@ func _install_inputs() -> void:
 	_bind("toggle_menu", [_key(KEY_TAB), _key(KEY_B), _key(KEY_M)])
 	_bind("weapon_1", [_key(KEY_1)])
 	_bind("weapon_2", [_key(KEY_2)])
-	_bind("weapon_3", [_key(KEY_3)])
-	_bind("weapon_4", [_key(KEY_4)])
-	_bind("weapon_5", [_key(KEY_5)])
-	_bind("weapon_6", [_key(KEY_6)])
 
 
 func _bind(action: String, events: Array) -> void:
@@ -912,7 +908,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_stood_up_frame = Engine.get_physics_frames()
 		else:
 			begin_shootdodge(Vector3.ZERO)
-	for i in range(1, 7):
+	for i in range(1, MAX_GUNS + 1):
 		if event.is_action_pressed("weapon_%d" % i):
 			# Two gun slots: 1 and 2 pick the first and second gun carried.
 			var w_id: String = owned_weapons[i - 1] if i - 1 < owned_weapons.size() else ""

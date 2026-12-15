@@ -912,17 +912,17 @@ func _draw_controls_page(px: float, w: float, h: float, a: float) -> void:
 	_page_header(px, a, "06", "CONTROLS & SETTINGS", "LIVE SETTINGS ARE SAVED AUTOMATICALLY")
 	var rows := [
 		["WASD", "MOVE"], ["SHIFT", "SPRINT"], ["LMB", "FIRE"], ["RMB", "AIM DOWN SIGHTS"],
-		["R", "RELOAD MAGAZINE"],
+		["R", "RELOAD MAGAZINE"], ["MMB", "SWAP SHOULDER (LEFT / RIGHT)"],
 		["SPACE", "TIME LEAP  —  STOP TIME, THEN DIVE"], ["X", "DEAD-EYE FOCUS (HOLD)"],
-		["ALT", "MARK TARGET"], ["CTRL", "EXECUTE MARKED TARGETS"], ["E", "TAKEDOWN"],
-		["Q", "TAKE / LEAVE COVER"], ["C", "CROUCH"], ["1–6 / WHEEL", "SWITCH OWNED WEAPON"],
+		["ALT", "MARK TARGET"], ["CTRL", "EXECUTE MARKED TARGETS"], ["E", "MELEE STRIKE  ·  SWAP FOR A DROPPED GUN"],
+		["Q", "TAKE / LEAVE COVER"], ["C", "CROUCH"], ["1–2 / WHEEL", "SWITCH GUN SLOT"],
 		["TAB / B", "ARMORY"], ["ESC", "PAUSE"], ["F5", "SAVE RUN"],
 	]
 	var y := 156.0
 	for r in rows:
 		var kw := K.keycap(self, Vector2(px, y), str(r[0]), 9, K.alpha(K.BONE, a))
 		K.text(self, K.tracked(), Vector2(px + maxf(kw, 92.0) + 14.0, y), str(r[1]), 10, K.alpha(K.DIM, a))
-		y += 22.0
+		y += 21.0
 	var s := _SaveManager.get_settings()
 	var sy := y + 22.0
 	K.section(self, Vector2(px, sy), 380.0, "", "PREFERENCES")
@@ -1108,9 +1108,6 @@ func _draw_title_card(w: float, h: float, _accent: Color, vis_alpha: float) -> v
 	# Quiet readouts in the corners.
 	var top_y := 34.0
 	if ta > 0.01:
-		var rec := 0.5 + 0.5 * sin(_clock_t * 4.0)
-		draw_circle(Vector2(42.0, top_y - 4.0), 3.5, K.alpha(K.SIGNAL if frozen else K.CHRONO, (0.5 + 0.5 * rec) * ta))
-		K.text(self, K.tracked(), Vector2(54.0, top_y), "STASIS FIELD  ·  %s" % ("ENGAGED" if frozen else "CHARGING"), 10, K.alpha(K.BONE, 0.7 * ta))
 		var tc_t := minf(t, FREEZE_AT) if intro else FREEZE_AT
 		var frames := int(tc_t * 24.0) % 24
 		var tc := "T+ 00:00:%02d:%02d" % [int(tc_t), frames]
