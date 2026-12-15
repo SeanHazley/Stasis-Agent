@@ -2398,7 +2398,6 @@ func _draw_run_victory() -> void:
 	var reward_lines: Array[Array] = []
 	reward_lines.append(["+%s OPERATION CLEAR BONUS" % K.group_digits(bonus), "ADDED TO FINAL SCORE", K.BRASS])
 	if bool(rewards.get("first_ever_clear", false)):
-		reward_lines.append(["NEW: SOVEREIGN GOLD COAT & STASIS GOLD TRIM", "UNLOCKED IN OPERATIVE -> TAILOR", K.BRASS])
 		reward_lines.append(["NEW: QUAD MARK LINK (4 MARKS FROM WAVE 1)", "ACTIVE ON ALL FUTURE RUNS", K.CHRONO])
 	else:
 		reward_lines.append(["STASIS AGENT PRESTIGE GEAR & QUAD MARK LINK", "ACTIVE ON ALL FUTURE RUNS", K.CHRONO])

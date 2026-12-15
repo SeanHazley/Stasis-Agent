@@ -4,8 +4,8 @@ extends Control
 ## Title sequence and front-end menu, drawn over the live 3D arena.
 ##
 ## Flow: cinematic intro -> "press any key" title card -> main menu.
-## The main menu is page based: ROOT (new run, continue, tutorial, operative,
-## records, controls, quit) with DEPLOY, OPERATIVE, RECORDS and CONTROLS pages.
+## The main menu is page based: ROOT (new run, story, continue, tutorial, records,
+## controls, quit) with DEPLOY, STORY, TUTORIAL, RECORDS and CONTROLS pages.
 
 const _RunConfig := preload("res://scripts/run_config.gd")
 const _SaveManager := preload("res://scripts/save_manager.gd")
@@ -23,8 +23,8 @@ const FREEZE_AT := 1.55
 var player: Node = null
 var match_node: Node = null
 
-var active_tab := 0 # 0 = THEATRE (deploy), 1 = OPERATIVE, 2 = TAILOR
-var page := "root" # root, deploy, operative, records, controls
+var active_tab := 0
+var page := "root" # root, deploy, story, tutorial, records, controls
 var menu_stage := "intro" # "intro" -> "press_any" -> "to_menu" -> "main"
 var root_index := 0
 var _stage_t := 0.0
@@ -34,8 +34,6 @@ var _title_sfx_played := false
 var _prompt_sfx_played := false
 var _click_zones: Array[Dictionary] = []
 var _hover_zone := ""
-var _dragging_char := false
-var _last_drag_x := 0.0
 var _save_summary: Dictionary = {}
 var _load_notice_t: float = 0.0
 var _load_notice_msg: String = ""
@@ -72,7 +70,6 @@ func set_active(on: bool) -> void:
 			player.set("menu_cam_stage", menu_stage)
 			player.set("menu_cam_t", _stage_t)
 	else:
-		_dragging_char = false
 		_hover_zone = ""
 	queue_redraw()
 
@@ -165,7 +162,6 @@ func _root_items() -> Array[Dictionary]:
 		{"id": "story", "label": "STORY MODE", "sub": "Three missions · Penthouse Job · Ashen Citadel · Meridian Skyline", "enabled": true},
 		{"id": "continue", "label": "CONTINUE", "sub": cont_sub, "enabled": has_save},
 		{"id": "tutorial", "label": "TUTORIAL", "sub": "Six guided drills in the training bay", "enabled": true},
-		{"id": "operative", "label": "OPERATIVE", "sub": "Tailor Nocturne's coat, trim, hair & gear", "enabled": true},
 		{"id": "records", "label": "RECORDS", "sub": "Best waves and scores per theatre", "enabled": true},
 		{"id": "controls", "label": "CONTROLS", "sub": "Keyboard and mouse reference", "enabled": true},
 		{"id": "quit", "label": "QUIT", "sub": "Close the terminal", "enabled": true},
@@ -183,9 +179,6 @@ func _activate_root(id: String) -> void:
 			_go_page("story")
 		"continue":
 			load_saved_game()
-		"operative":
-			_go_page("operative")
-			active_tab = 2
 		"tutorial":
 			_go_page("tutorial")
 		"records":
@@ -250,12 +243,6 @@ func _input(event: InputEvent) -> void:
 
 	if event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
-		if _dragging_char and player:
-			var dx := mm.position.x - _last_drag_x
-			_last_drag_x = mm.position.x
-			player.set("menu_preview_yaw", float(player.get("menu_preview_yaw")) + dx * 0.012)
-			_mark_input_handled()
-			return
 		var found := ""
 		for z in _click_zones:
 			if (z["rect"] as Rect2).has_point(mm.position):
@@ -275,17 +262,12 @@ func _input(event: InputEvent) -> void:
 			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if not mb.pressed:
-				_dragging_char = false
 				return
 			for z in _click_zones:
 				if (z["rect"] as Rect2).has_point(mb.position):
 					_mark_input_handled()
 					_handle_zone_click(z)
 					return
-			if mb.position.x > size.x * 0.46 and page == "operative":
-				_dragging_char = true
-				_last_drag_x = mb.position.x
-				_mark_input_handled()
 
 
 func _handle_key(k: Key) -> bool:
@@ -337,10 +319,6 @@ func _handle_key(k: Key) -> bool:
 			if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
 				start_new_game()
 				return true
-		"operative":
-			if k == KEY_ENTER or k == KEY_KP_ENTER:
-				_back()
-				return true
 	return false
 
 
@@ -351,13 +329,6 @@ func _step_root(step: int, items: Array[Dictionary]) -> void:
 		if bool(items[root_index]["enabled"]):
 			break
 	_play_ui_sfx("tag", 1.35, -14.0)
-	queue_redraw()
-
-
-func _switch_menu_tab(tab_idx: int) -> void:
-	active_tab = clampi(tab_idx, 0, 2)
-	if menu_stage == "main":
-		page = "deploy" if active_tab == 0 else "operative"
 	queue_redraw()
 
 
@@ -465,29 +436,12 @@ func _handle_zone_click(z: Dictionary) -> void:
 				_play_ui_sfx("deny", 0.85, -8.0)
 		"back":
 			_back()
-		"tab":
-			_switch_menu_tab(int(z.get("index", 0)))
 		"env_card":
 			_select_env(str(z.get("env_id", "dockyard")))
 		"char_card":
 			_select_char(str(z.get("char_id", "vampire")))
 		"char_step":
 			_cycle_char(int(z.get("step", 1)))
-		"custom_step":
-			_step_custom(str(z.get("field", "")), int(z.get("step", 1)))
-		"custom_set":
-			_set_custom(str(z.get("field", "")), int(z.get("value", 0)))
-		"randomize":
-			_RunConfig.randomize_character(_SaveManager.has_any_clear())
-			if player and player.has_method("rebuild_avatar"):
-				player.call("rebuild_avatar")
-		"reset_char":
-			_RunConfig.reset_character()
-			if player and player.has_method("rebuild_avatar"):
-				player.call("rebuild_avatar")
-		"turn_char":
-			if player:
-				player.set("menu_preview_yaw", float(player.get("menu_preview_yaw")) + float(z.get("delta", 0.55)))
 		"new_game", "start_run":
 			start_new_game()
 		"start_story":
@@ -523,59 +477,6 @@ func _step_setting(key: String, delta_v: float) -> void:
 	_play_ui_sfx("tag", 1.05, -8.0)
 
 
-func _step_custom(field: String, step: int) -> void:
-	var unlocked := _SaveManager.has_any_clear()
-	match field:
-		"outfit":
-			_RunConfig.outfit_idx = posmod(_RunConfig.outfit_idx + step, _RunConfig.OUTFIT_STYLES.size())
-		"coat":
-			var n := _RunConfig.COAT_COLORS.size()
-			var nxt := posmod(_RunConfig.coat_idx + step, n)
-			if not _RunConfig.is_swatch_unlocked(_RunConfig.COAT_COLORS, nxt, unlocked):
-				nxt = posmod(nxt + step, n)
-			_RunConfig.coat_idx = nxt
-		"trim":
-			var n := _RunConfig.TRIM_COLORS.size()
-			var nxt := posmod(_RunConfig.trim_idx + step, n)
-			if not _RunConfig.is_swatch_unlocked(_RunConfig.TRIM_COLORS, nxt, unlocked):
-				nxt = posmod(nxt + step, n)
-			_RunConfig.trim_idx = nxt
-		"skin":
-			_RunConfig.skin_idx = posmod(_RunConfig.skin_idx + step, _RunConfig.SKIN_TONES.size())
-		"hair_style":
-			_RunConfig.hair_style_idx = posmod(_RunConfig.hair_style_idx + step, _RunConfig.HAIR_STYLES.size())
-		"hair_color":
-			_RunConfig.hair_color_idx = posmod(_RunConfig.hair_color_idx + step, _RunConfig.HAIR_COLORS.size())
-		"headgear":
-			_RunConfig.headgear_idx = posmod(_RunConfig.headgear_idx + step, _RunConfig.HEADGEAR_STYLES.size())
-	if player and player.has_method("rebuild_avatar"):
-		player.call("rebuild_avatar")
-
-
-func _set_custom(field: String, val: int) -> void:
-	var unlocked := _SaveManager.has_any_clear()
-	match field:
-		"coat":
-			if not _RunConfig.is_swatch_unlocked(_RunConfig.COAT_COLORS, val, unlocked):
-				_play_ui_sfx("deny", 0.9, -9.0)
-				return
-			_RunConfig.coat_idx = posmod(val, _RunConfig.COAT_COLORS.size())
-		"trim":
-			if not _RunConfig.is_swatch_unlocked(_RunConfig.TRIM_COLORS, val, unlocked):
-				_play_ui_sfx("deny", 0.9, -9.0)
-				return
-			_RunConfig.trim_idx = posmod(val, _RunConfig.TRIM_COLORS.size())
-		"skin":
-			_RunConfig.skin_idx = posmod(val, _RunConfig.SKIN_TONES.size())
-		"hair_color":
-			_RunConfig.hair_color_idx = posmod(val, _RunConfig.HAIR_COLORS.size())
-	if player and player.has_method("rebuild_avatar"):
-		player.call("rebuild_avatar")
-
-
-# ------------------------------------------------------------------------------
-# Drawing
-# ------------------------------------------------------------------------------
 func _draw() -> void:
 	if not visible:
 		return
@@ -595,22 +496,19 @@ func _draw() -> void:
 		slide = 1.0 - pow(1.0 - u, 3.0)
 
 	# Same deep-blue field as the title; the dial sits off to the right of the list.
-	# The operative page is the one place the 3D figure shows through, for tailoring.
-	var shows_figure := page == "operative"
-	if not shows_figure:
-		_draw_title_backdrop(w, h, 1.0, 1.0, Vector2(w * 0.70, h * 0.48))
-		var mc := Vector2(w * 0.70, h * 0.48)
-		var mr := h * 0.33
-		_draw_slow_bullets(w, h, mc, mr, 0.75 * slide, w * 0.42)
-		_draw_stasis_dial(mc, mr, 0.75 * slide, 1.0)
-		_draw_menu_dial_core(mc, mr, slide)
+	_draw_title_backdrop(w, h, 1.0, 1.0, Vector2(w * 0.70, h * 0.48))
+	var mc := Vector2(w * 0.70, h * 0.48)
+	var mr := h * 0.33
+	_draw_slow_bullets(w, h, mc, mr, 0.75 * slide, w * 0.42)
+	_draw_stasis_dial(mc, mr, 0.75 * slide, 1.0)
+	_draw_menu_dial_core(mc, mr, slide)
 	if menu_stage == "to_menu" and slide < 0.97:
 		_draw_title_card(w, h, accent, 1.0 - slide)
 
 	# Left-side ink wash keeps text readable.
 	var wash_w := w * (0.62 if page == "root" else 0.56)
-	K.h_gradient(self, Rect2(0, 0, wash_w, h), K.alpha(Color(0.004, 0.010, 0.026), (0.90 if shows_figure else 0.55) * slide), K.alpha(Color(0.004, 0.010, 0.026), 0.0), 28)
-	K.v_gradient(self, Rect2(0, h - 90.0, w, 90.0), K.alpha(K.INK, 0.0), K.alpha(K.INK, (0.85 if shows_figure else 0.45) * slide), 10)
+	K.h_gradient(self, Rect2(0, 0, wash_w, h), K.alpha(Color(0.004, 0.010, 0.026), 0.55 * slide), K.alpha(Color(0.004, 0.010, 0.026), 0.0), 28)
+	K.v_gradient(self, Rect2(0, h - 90.0, w, 90.0), K.alpha(K.INK, 0.0), K.alpha(K.INK, 0.45 * slide), 10)
 
 	var ox := lerpf(-460.0, 0.0, slide)
 	var pe := _ease(_page_t)
@@ -621,8 +519,6 @@ func _draw() -> void:
 			_draw_deploy_page(px, w, h, pa)
 		"story":
 			_draw_story_page(px, w, h, pa)
-		"operative":
-			_draw_operative_page(px, w, h, pa)
 		"records":
 			_draw_records_page(px, w, h, pa)
 		"tutorial":
@@ -633,7 +529,7 @@ func _draw() -> void:
 			_draw_root_page(px, w, h, pa)
 
 	if slide > 0.4:
-		_draw_chrome(w, h, slide, shows_figure)
+		draw_string(K.mono(), Vector2(0.0, h - 10.0), BUILD_TAG, HORIZONTAL_ALIGNMENT_CENTER, w, 8, K.alpha(K.FAINT, 0.8 * slide))
 
 
 func _ease(t: float) -> float:
@@ -789,96 +685,8 @@ func _draw_deploy_page(px: float, w: float, h: float, a: float) -> void:
 	_click_zones.append({"id": "mm_new_game", "kind": "new_game", "rect": br})
 
 
-func _draw_operative_page(px: float, _w: float, h: float, a: float) -> void:
-	_page_header(px, a, "04", "OPERATIVE · NOCTURNE", "DRAG THE FIGURE TO TURN  ·  CHANGES APPLY TO YOUR NEXT RUN")
-	var col_w := 430.0
-	var cspec := _RunConfig.get_character_spec("vampire")
-	var cacc: Color = cspec.get("accent", K.SIGNAL)
-	# Compact Nocturne dossier nameplate
-	var nr := Rect2(px - 18.0, 148.0, col_w + 18.0, 62.0)
-	K.plate(self, nr, K.alpha(K.INK_2, 0.90 * a), K.alpha(cacc, a), 9.0, 1.2)
-	draw_rect(Rect2(nr.position.x, nr.position.y + 8.0, 3.0, nr.size.y - 8.0), K.alpha(cacc, a))
-	var ico := Vector2(nr.position.x + 34.0, nr.position.y + 31.0)
-	draw_circle(ico, 18.0, K.alpha(K.INK, a))
-	draw_arc(ico, 18.0, 0.0, TAU, 32, K.alpha(cacc, a), 1.5, true)
-	K.text(self, K.display(), Vector2(ico.x - 16.0, ico.y + 6.0), "N", 17, K.alpha(K.BONE, a), HORIZONTAL_ALIGNMENT_CENTER, 32.0)
-	K.text(self, K.display(), Vector2(nr.position.x + 66.0, nr.position.y + 27.0), str(cspec.get("name", "NOCTURNE")), 19, K.alpha(K.BONE, a))
-	K.text(self, K.tracked(), Vector2(nr.position.x + 67.0, nr.position.y + 44.0), str(cspec.get("role", "TIME-LEAP ASSASSIN")), 9, K.alpha(cacc, a))
-
-	var body_y := nr.end.y + 12.0
-	_draw_tailor(px - 18.0, body_y, col_w + 18.0, h - body_y - 56.0, a)
-	K.key_row(self, px + 190.0, h - 28.0, [["ESC", "BACK"], ["DRAG", "ROTATE NOCTURNE"]], K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
-
-
-func _draw_tailor(x: float, y: float, cw: float, avail_h: float, a: float) -> void:
-	var custom := _RunConfig.get_customization()
-	var rows := [
-		{"field": "outfit", "label": "OUTFIT", "val": str(custom["outfit_name"]), "swatches": []},
-		{"field": "coat", "label": "COAT", "val": str(custom["coat_name"]), "swatches": _RunConfig.COAT_COLORS, "sel": int(custom["coat_idx"])},
-		{"field": "trim", "label": "TRIM", "val": str(custom["trim_name"]), "swatches": _RunConfig.TRIM_COLORS, "sel": int(custom["trim_idx"])},
-		{"field": "skin", "label": "SKIN", "val": str(custom["skin_name"]), "swatches": _RunConfig.SKIN_TONES, "sel": int(custom["skin_idx"])},
-		{"field": "hair_style", "label": "HAIR", "val": str(custom["hair_style_name"]), "swatches": []},
-		{"field": "hair_color", "label": "HAIR TONE", "val": str(custom["hair_color_name"]), "swatches": _RunConfig.HAIR_COLORS, "sel": int(custom["hair_color_idx"])},
-		{"field": "headgear", "label": "HEADGEAR", "val": str(custom["headgear_name"]), "swatches": []},
-	]
-	var gap := 6.0
-	var row_h := clampf((avail_h - 48.0 - gap * float(rows.size() - 1)) / float(rows.size()), 34.0, 48.0)
-	for i in rows.size():
-		var rd: Dictionary = rows[i]
-		var field: String = rd["field"]
-		var step_kind: String = str(rd.get("kind", "custom_step"))
-		var ry := y + float(i) * (row_h + gap)
-		var rr := Rect2(x, ry, cw, row_h)
-		draw_rect(rr, K.alpha(K.INK, 0.62 * a))
-		draw_line(Vector2(rr.position.x, rr.end.y), Vector2(rr.end.x, rr.end.y), K.alpha(K.LINE, a), 1.0)
-		K.text(self, K.tracked(), Vector2(x + 12.0, ry + row_h * 0.5 + 4.0), str(rd["label"]), 10, K.alpha(K.DIM, a))
-		var bsz := 22.0
-		var prev_r := Rect2(x + 110.0, ry + (row_h - bsz) * 0.5, bsz, bsz)
-		var next_r := Rect2(rr.end.x - bsz - 8.0, ry + (row_h - bsz) * 0.5, bsz, bsz)
-		_arrow(prev_r, "◂", _hover_zone == "mm_prev_%s" % field, a)
-		_arrow(next_r, "▸", _hover_zone == "mm_next_%s" % field, a)
-		_click_zones.append({"id": "mm_prev_%s" % field, "kind": step_kind, "field": field, "step": -1, "rect": prev_r})
-		_click_zones.append({"id": "mm_next_%s" % field, "kind": step_kind, "field": field, "step": 1, "rect": next_r})
-		var mid_x := prev_r.end.x + 10.0
-		var mid_w := next_r.position.x - mid_x - 10.0
-		var swatches: Array = rd["swatches"]
-		if swatches.is_empty():
-			K.text(self, K.display(), Vector2(mid_x, ry + row_h * 0.5 + 5.0), str(rd["val"]).to_upper(), 14, K.alpha(K.BONE, a), HORIZONTAL_ALIGNMENT_CENTER, mid_w)
-		else:
-			K.text(self, K.display(), Vector2(mid_x, ry + 15.0), str(rd["val"]).to_upper(), 12, K.alpha(K.BONE, a))
-			var n := swatches.size()
-			var sw := minf(22.0, (mid_w - float(n - 1) * 4.0) / float(n))
-			var sel_i := int(rd["sel"])
-			var has_clear := _SaveManager.has_any_clear()
-			for si in n:
-				var sr := Rect2(mid_x + float(si) * (sw + 4.0), ry + row_h - 15.0, sw, 9.0)
-				var locked := bool(swatches[si].get("requires_clear", false)) and not has_clear
-				var col: Color = swatches[si]["color"]
-				draw_rect(sr, K.alpha(col.darkened(0.65) if locked else col, (0.45 if locked else 1.0) * a))
-				if locked:
-					draw_rect(sr, K.alpha(K.BRASS, 0.45 * a), false, 1.0)
-				elif si == sel_i:
-					draw_rect(sr.grow(2.0), K.alpha(K.BONE, a), false, 1.4)
-				_click_zones.append({"id": "mm_sw_%s_%d" % [field, si], "kind": "custom_set", "field": field, "value": si, "rect": sr.grow(3.0)})
-	var by := y + float(rows.size()) * (row_h + gap) + 6.0
-	var bw := (cw - 8.0) * 0.5
-	var rnd := Rect2(x, by, bw, 34.0)
-	var rst := Rect2(x + bw + 8.0, by, bw, 34.0)
-	K.plate(self, rnd, K.alpha(K.INK_3 if _hover_zone == "mm_rand" else K.INK_2, 0.9 * a), K.alpha(K.BRASS, a), 7.0)
-	K.plate(self, rst, K.alpha(K.INK_3 if _hover_zone == "mm_reset" else K.INK_2, 0.9 * a), K.alpha(K.LINE, a), 7.0)
-	K.text(self, K.tracked(), Vector2(rnd.position.x, rnd.position.y + 22.0), "RANDOMIZE", 11, K.alpha(K.BONE, a), HORIZONTAL_ALIGNMENT_CENTER, bw)
-	K.text(self, K.tracked(), Vector2(rst.position.x, rst.position.y + 22.0), "RESET", 11, K.alpha(K.DIM, a), HORIZONTAL_ALIGNMENT_CENTER, bw)
-	_click_zones.append({"id": "mm_rand", "kind": "randomize", "rect": rnd})
-	_click_zones.append({"id": "mm_reset", "kind": "reset_char", "rect": rst})
-
-
-func _arrow(r: Rect2, glyph: String, hov: bool, a: float) -> void:
-	K.plate(self, r, K.alpha(K.INK_3 if hov else K.INK_2, 0.95 * a), K.alpha(K.BONE if hov else K.LINE, a), 5.0)
-	K.text(self, K.display(), Vector2(r.position.x, r.position.y + r.size.y * 0.5 + 5.0), glyph, 13, K.alpha(K.BONE, a), HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
-
-
 func _draw_records_page(px: float, w: float, h: float, a: float) -> void:
-	_page_header(px, a, "05", "RECORDS", "CLEAR ALL %02d WAVES IN EACH THEATRE FOR FULL MASTERY" % _RunConfig.MAX_WAVES)
+	_page_header(px, a, "04", "RECORDS", "CLEAR ALL %02d WAVES IN EACH THEATRE FOR FULL MASTERY" % _RunConfig.MAX_WAVES)
 	var y := 168.0
 	var cw := 430.0
 	K.section(self, Vector2(px, y), cw, "", "THEATRE", K.alpha(K.DIM, a))
@@ -919,7 +727,7 @@ func _draw_records_page(px: float, w: float, h: float, a: float) -> void:
 
 
 func _draw_controls_page(px: float, w: float, h: float, a: float) -> void:
-	_page_header(px, a, "06", "CONTROLS & SETTINGS", "LIVE SETTINGS ARE SAVED AUTOMATICALLY")
+	_page_header(px, a, "05", "CONTROLS & SETTINGS", "LIVE SETTINGS ARE SAVED AUTOMATICALLY")
 	var rows := [
 		["WASD", "MOVE"], ["SHIFT", "SPRINT"], ["LMB", "FIRE"], ["RMB", "AIM DOWN SIGHTS"],
 		["R", "RELOAD MAGAZINE"], ["MMB", "SWAP SHOULDER (LEFT / RIGHT)"],
@@ -1042,27 +850,6 @@ func _draw_tutorial_page(px: float, w: float, h: float, a: float) -> void:
 	K.diamond(self, Vector2(br.end.x - 86.0, br.position.y + 31.0), 4.0, K.alpha(K.BONE, (0.4 + 0.6 * pulse) * a))
 	_click_zones.append({"id": "mm_start_tutorial", "kind": "start_tutorial", "rect": br})
 	K.key_row(self, px + 190.0, h - 28.0, [["ENTER", "START"], ["ESC", "BACK"]], K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
-
-
-## Operative nameplate and rotate controls on the bottom-right of every page.
-func _draw_chrome(w: float, h: float, a: float, with_figure: bool) -> void:
-	if not with_figure:
-		draw_string(K.mono(), Vector2(0.0, h - 10.0), BUILD_TAG, HORIZONTAL_ALIGNMENT_CENTER, w, 8, K.alpha(K.FAINT, 0.8 * a))
-		return
-	# Operative nameplate bottom-right.
-	var cspec := _RunConfig.get_character_spec()
-	var op_acc: Color = cspec.get("accent", K.SIGNAL)
-	draw_string(K.display(), Vector2(0, h - 70.0), str(cspec["name"]), HORIZONTAL_ALIGNMENT_RIGHT, w - 40.0, 24, K.alpha(K.BONE, a))
-	draw_string(K.tracked(), Vector2(0, h - 51.0), str(cspec["role"]), HORIZONTAL_ALIGNMENT_RIGHT, w - 40.0, 9, Color(0, 0, 0, 0.6 * a))
-	draw_string(K.tracked(), Vector2(0, h - 52.0), str(cspec["role"]), HORIZONTAL_ALIGNMENT_RIGHT, w - 40.0, 9, K.alpha(op_acc.lightened(0.25), a))
-	var l_btn := Rect2(w - 196.0, h - 42.0, 28.0, 22.0)
-	var r_btn := Rect2(w - 68.0, h - 42.0, 28.0, 22.0)
-	_arrow(l_btn, "◂", _hover_zone == "mm_turn_l", a)
-	_arrow(r_btn, "▸", _hover_zone == "mm_turn_r", a)
-	K.text(self, K.tracked(), Vector2(l_btn.end.x, h - 26.0), "ROTATE", 9, K.alpha(K.FAINT, a), HORIZONTAL_ALIGNMENT_CENTER, r_btn.position.x - l_btn.end.x)
-	_click_zones.append({"id": "mm_turn_l", "kind": "turn_char", "delta": -0.60, "rect": l_btn})
-	_click_zones.append({"id": "mm_turn_r", "kind": "turn_char", "delta": 0.60, "rect": r_btn})
-	draw_string(K.mono(), Vector2(0.0, h - 10.0), BUILD_TAG, HORIZONTAL_ALIGNMENT_CENTER, w, 8, K.alpha(K.FAINT, 0.8 * a))
 
 
 ## How strongly the 3D scene gets the stasis colour grade behind the menu.
