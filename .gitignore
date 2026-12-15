@@ -1,3 +1,28 @@
 # Godot 4+ specific ignores
 .godot/
 /android/
+
+# Exported builds
+/build/
+/exports/
+*.exe
+*.pck
+
+# Secrets and local environment
+.env
+.env.*
+*.pem
+*.key
+
+# Mono / C# builds
+.mono/
+data_*/
+mono_crash.*.json
+
+# Logs, caches and OS clutter
+*.log
+*.tmp
+__pycache__/
+Thumbs.db
+desktop.ini
+.DS_Store
