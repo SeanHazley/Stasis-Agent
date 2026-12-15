@@ -1,0 +1,24 @@
+[gd_scene format=3 uid="uid://bcps4mb2y0yff"]
+
+[ext_resource type="Script" uid="uid://duyvcu0xj4oa8" path="res://scripts/match.gd" id="1_match"]
+[ext_resource type="PackedScene" path="res://scenes/player.tscn" id="2_player"]
+[ext_resource type="Script" uid="uid://dfsjit44nns1t" path="res://scripts/hud.gd" id="3_hud"]
+
+[node name="Main" type="Node3D" unique_id=1091891898]
+script = ExtResource("1_match")
+
+[node name="Player" parent="." unique_id=1691359289 instance=ExtResource("2_player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.1, 14)
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=1247249817]
+layer = 2
+
+[node name="Root" type="Control" parent="HUD" unique_id=348185229]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+script = ExtResource("3_hud")
