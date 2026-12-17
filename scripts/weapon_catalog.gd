@@ -16,9 +16,10 @@ const WEAPONS: Dictionary = {
 	"pistol": {
 		"id": "pistol",
 		"slot": 1,
-		"name": "92FS SERVICE PISTOL",
-		"short_name": "92FS PISTOL",
-		"subtitle": "Balanced semi-automatic 9mm tactical service sidearm.",
+		"name": "92FS-SD SUPPRESSED PISTOL",
+		"short_name": "92FS-SD",
+		"subtitle": "Suppressed 9mm sidearm. Shots and kills with it make no noise.",
+		"suppressed": true,
 		"cost": 0,
 		"damage": 35.0,
 		"pellets": 1,
@@ -36,6 +37,7 @@ const WEAPONS: Dictionary = {
 		"pitch": 1.0,
 		"recoil": 1.0,
 		"tips": [
+			"Fitted with a subsonic suppressor: guards never hear it fire, and a target dropped with it falls silently. Only a guard you wound and fail to kill will raise the alarm.",
 			"Reliable semi-automatic sidearm issued to tactical operatives. Offers crisp sight recovery and pinpoint first-shot accuracy even while diving through the air.",
 			"Aim for the head to instantly eliminate targets and refill a large chunk of your Stasis meter. Four lethal kills fill the Execute gauge.",
 			"In Time Leap (Time-Stop Dive), the 92FS maintains zero spread, letting you chain sequential headshots before touching the floor."
@@ -48,9 +50,9 @@ const WEAPONS: Dictionary = {
 	"smg": {
 		"id": "smg",
 		"slot": 2,
-		"name": "VX-9 SUPPRESSED SMG",
+		"name": "VX-9 SMG",
 		"short_name": "VX-9 SMG",
-		"subtitle": "Suppressed full-auto submachine gun for airborne fire.",
+		"subtitle": "Compact full-auto submachine gun for airborne fire. Loud: shots carry.",
 		"cost": 2,
 		"damage": 24.0,
 		"pellets": 1,

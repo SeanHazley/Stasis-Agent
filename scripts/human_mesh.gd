@@ -1442,3 +1442,308 @@ static func _commit_smooth(st: SurfaceTool, weld_seam: bool) -> ArrayMesh:
 		mesh.clear_surfaces()
 		mdt.commit_to_surface(mesh)
 	return mesh
+
+
+## ============================================================================
+## Hostile soldier kit (enemy-only meshes; the player never uses these)
+## ============================================================================
+
+## Point on a rounded rectangle (half extents hx/hz, corner radius rc) in the
+## direction of azimuth theta, using the same (-sin, cos) convention as the lofts.
+static func _rrect_pt(theta: float, hx: float, hz: float, rc: float) -> Vector2:
+	var r := clampf(rc, 0.0005, minf(hx, hz))
+	var dx := -sin(theta)
+	var dz := cos(theta)
+	return Vector2(signf(dx) * (hx - r) + r * dx, signf(dz) * (hz - r) + r * dz)
+
+
+static func _rrect_ring(y: float, hx: float, hz: float, rc: float, zc: float, segs: int) -> Array:
+	var ring: Array = []
+	for s in range(segs + 1):
+		var p := _rrect_pt(float(s) / float(segs) * TAU, hx, hz, rc)
+		ring.append(Vector3(p.x, y, p.y + zc))
+	return ring
+
+
+## Bevelled rounded box lofted along Y (centre at origin). rc = corner radius
+## around Y, rv = edge bevel radius on the top/bottom faces. The workhorse that
+## replaces raw BoxMesh gear: pouches, receivers, plates, stocks.
+static func rounded_block(size: Vector3, rc: float = 0.01, rv: float = 0.006, segs: int = 16) -> ArrayMesh:
+	var key := "rblock_%.3f_%.3f_%.3f_%.3f_%.3f_%d" % [size.x, size.y, size.z, rc, rv, segs]
+	if _cache.has(key):
+		return _cache[key] as ArrayMesh
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var bv := clampf(rv, 0.0005, minf(hy, minf(hx, hz)) * 0.95)
+	var rings: Array = []
+	var angles := [0.0, 0.25, 0.5, 0.75, 1.0]
+	for a in angles:
+		var ang: float = float(a) * PI * 0.5
+		var inset := bv - bv * sin(ang)
+		var y := hy - bv + bv * cos(ang)
+		rings.append({"v": 0.5 - y / size.y, "pts": _rrect_ring(y, hx - inset, hz - inset, rc - inset, 0.0, segs)})
+	for i in range(angles.size() - 1, -1, -1):
+		var ang: float = float(angles[i]) * PI * 0.5
+		var inset := bv - bv * sin(ang)
+		var y := -(hy - bv + bv * cos(ang))
+		rings.append({"v": 0.5 - y / size.y, "pts": _rrect_ring(y, hx - inset, hz - inset, rc - inset, 0.0, segs)})
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_closed_loft(st, rings, true, true, false)
+	var mesh := _commit_smooth(st, true)
+	_cache[key] = mesh
+	return mesh
+
+
+## Strap / sling / bandolier: a small rounded-rect section swept along a path.
+## `side` is the direction the strap's width lies along.
+static func sweep_band(key: String, path: Array, side: Vector3, half_w: float, half_t: float, segs: int = 8) -> ArrayMesh:
+	var ck := "band_" + key
+	if _cache.has(ck):
+		return _cache[ck] as ArrayMesh
+	var n := path.size()
+	var rings: Array = []
+	for i in n:
+		var p: Vector3 = path[i]
+		var a: Vector3 = path[maxi(i - 1, 0)]
+		var b: Vector3 = path[mini(i + 1, n - 1)]
+		var t := (b - a).normalized()
+		var s := (side - t * side.dot(t)).normalized()
+		var nrm := t.cross(s).normalized()
+		var ring: Array = []
+		for k in range(segs + 1):
+			var q := _rrect_pt(float(k) / float(segs) * TAU, half_w, half_t, half_t * 0.9)
+			ring.append(p + s * q.x + nrm * q.y)
+		rings.append({"v": float(i) / float(maxi(n - 1, 1)), "pts": ring})
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_closed_loft(st, rings, true, true, false)
+	var mesh := _commit_smooth(st, true)
+	_cache[ck] = mesh
+	return mesh
+
+
+## Public cached wrapper around the thick curved arc (armour plates, faceplates).
+static func arc_plate(key: String, u0: float, u1: float, stations: Array, thickness: float, segs: int = 20, wrap: bool = false) -> ArrayMesh:
+	var ck := "arcplate_" + key
+	if _cache.has(ck):
+		return _cache[ck] as ArrayMesh
+	var mesh := _loft_thick_arc(u0, u1, segs, stations, thickness, false, wrap)
+	_cache[ck] = mesh
+	return mesh
+
+
+## Modern high-cut ballistic helmet (FAST / MICH style): a proper dome that stands
+## ~2.5 cm off the skull, brow rim just above the eyes, cut high over the ears,
+## dropping lower over the nape, with a rolled rim edge. Head-node space.
+static func enemy_helmet(segs: int = 36) -> ArrayMesh:
+	var key := "e_helmet_%d" % segs
+	if _cache.has(key):
+		return _cache[key] as ArrayMesh
+	var rx := 0.113
+	var ry := 0.13
+	var rz := 0.129
+	var cy := 0.035
+	var zc := 0.006
+	var thick := 0.011
+	var n_rings := 12
+	var outer: Array = []
+	var inner: Array = []
+	for r in range(n_rings + 1):
+		var t := float(r) / float(n_rings)
+		var o_ring: Array = []
+		var i_ring: Array = []
+		for s in range(segs + 1):
+			var u := float(s) / float(segs)
+			var theta := u * TAU
+			var sx := -sin(theta)
+			var cz := cos(theta)
+			var f := (1.0 - cz) * 0.5 # 0 at back, 1 at front
+			var ear := exp(-pow((absf(u - 0.5) - 0.25) / 0.075, 2.0))
+			var rim_y := lerpf(-0.028, 0.060, smoothstep(0.0, 1.0, f)) + ear * 0.030
+			var phi_rim := asin(clampf((rim_y - cy) / ry, -0.95, 0.95))
+			var phi := lerpf(PI * 0.5, phi_rim, pow(t, 0.85))
+			# Slightly flattened crown like a real shell.
+			var flat := 1.0 - 0.06 * pow(sin(phi), 4.0)
+			var cp := cos(phi)
+			var sp := sin(phi) * flat
+			# Rolled rim: the last ring flares out a touch.
+			var flare := 1.0 + (0.035 if r == n_rings else 0.0)
+			o_ring.append(Vector3(sx * rx * cp * flare, cy + ry * sp, cz * rz * cp * flare + zc))
+			i_ring.append(Vector3(sx * (rx - thick) * cp, cy + (ry - thick) * sp, cz * (rz - thick) * cp + zc))
+		outer.append({"v": t, "pts": o_ring})
+		inner.append({"v": t, "pts": i_ring})
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_closed_loft(st, outer, false, false, false)
+	_append_closed_loft(st, inner, false, false, true)
+	_append_rim_bridge(st, outer[n_rings].pts, inner[n_rings].pts, segs)
+	var mesh := _commit_smooth(st, true)
+	_cache[key] = mesh
+	return mesh
+
+
+## Wrap-around ballistic goggles: a curved tinted lens over the eyes and a
+## moulded rubber frame behind it. Head-node space.
+static func enemy_goggles(segs: int = 20) -> Dictionary:
+	var key := "e_goggles_%d" % segs
+	if _cache.has(key):
+		return _cache[key] as Dictionary
+	var lens := _loft_thick_arc(0.365, 0.635, segs, [
+		[0.0, 0.050, 0.091, 0.115, -0.001],
+		[0.5, 0.027, 0.095, 0.121, -0.003],
+		[1.0, 0.004, 0.091, 0.116, -0.001],
+	], 0.006, false)
+	var frame := _loft_thick_arc(0.345, 0.655, segs, [
+		[0.0, 0.056, 0.088, 0.110, 0.000],
+		[0.5, 0.027, 0.093, 0.117, -0.002],
+		[1.0, -0.002, 0.088, 0.111, 0.000],
+	], 0.014, false)
+	var res := {"lens": lens, "frame": frame}
+	_cache[key] = res
+	return res
+
+
+## Soft-armour plate carrier with front / back plates and a wrap-around
+## cummerbund, rounded-rectangle section (flat plate faces, rounded edges).
+## Torso-node space (y=0 is the waist).
+static func enemy_carrier(segs: int = 32) -> ArrayMesh:
+	var key := "e_carrier_%d" % segs
+	if _cache.has(key):
+		return _cache[key] as ArrayMesh
+	# [y, hx, hz, corner radius, z offset]
+	var stations: Array = [
+		[0.395, 0.136, 0.104, 0.045, -0.002],
+		[0.388, 0.148, 0.116, 0.052, -0.002],
+		[0.345, 0.170, 0.133, 0.060, -0.004],
+		[0.290, 0.183, 0.139, 0.065, -0.004],
+		[0.200, 0.176, 0.133, 0.066, -0.002],
+		[0.110, 0.163, 0.122, 0.062, 0.000],
+		[0.040, 0.156, 0.116, 0.058, 0.000],
+		[0.030, 0.148, 0.108, 0.052, 0.000],
+	]
+	var rings: Array = []
+	for i in stations.size():
+		var row: Array = stations[i]
+		rings.append({"v": float(i) / float(stations.size() - 1), "pts": _rrect_ring(row[0], row[1], row[2], row[3], row[4], segs)})
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_closed_loft(st, rings, true, true, false)
+	var mesh := _commit_smooth(st, true)
+	_cache[key] = mesh
+	return mesh
+
+
+## Combat-shirt mock collar / neck gaiter round the base of the neck (torso space).
+## bulk > 1 gives a loosely wound scarf (shemagh).
+static func enemy_gaiter(bulk: float = 1.0, segs: int = 24) -> ArrayMesh:
+	var key := "e_gaiter_%.2f_%d" % [bulk, segs]
+	if _cache.has(key):
+		return _cache[key] as ArrayMesh
+	var b := bulk
+	var mesh := _loft_thick_arc(0.0, 1.0, segs, [
+		[0.0, 0.505 - (b - 1.0) * 0.06, 0.066 * b, 0.068 * b, 0.010],
+		[0.35, 0.478, 0.078 * b, 0.080 * b, 0.008],
+		[0.7, 0.448, 0.092 * b, 0.090 * b, 0.004],
+		[1.0, 0.425, 0.104 * b, 0.096 * b, 0.002],
+	], 0.012, false, true)
+	_cache[key] = mesh
+	return mesh
+
+
+## Soft boonie hat: crown + stitched droopy brim (brim is a single sheet: use a
+## double-sided material). Head-node space.
+static func boonie_hat(segs: int = 28) -> Dictionary:
+	var key := "boonie_%d" % segs
+	if _cache.has(key):
+		return _cache[key] as Dictionary
+	var crown := _loft_elliptical_profile([
+		[0.00, 0.182, 0.070, 0.080, 0.004],
+		[0.15, 0.178, 0.096, 0.108, 0.004],
+		[0.45, 0.140, 0.106, 0.121, 0.005],
+		[1.00, 0.074, 0.111, 0.127, 0.006],
+	], segs, 0.012)
+	var rings: Array = []
+	var brim_rows := [[0.0, 0.080, 0.106, 0.122], [0.5, 0.068, 0.150, 0.164], [1.0, 0.046, 0.192, 0.204]]
+	for row in brim_rows:
+		var ring: Array = []
+		for s in range(segs + 1):
+			var u := float(s) / float(segs)
+			var theta := u * TAU
+			var droop := 0.012 * sin(theta * 3.0 + 0.7) * float(row[0])
+			ring.append(Vector3(-sin(theta) * float(row[2]), float(row[1]) + droop, cos(theta) * float(row[3]) + 0.006))
+		rings.append({"v": float(row[0]), "pts": ring})
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_closed_loft(st, rings, false, false, false)
+	var brim := _commit_smooth(st, true)
+	var res := {"crown": crown, "brim": brim}
+	_cache[key] = res
+	return res
+
+
+## Ragged ghillie shawl draped over the shoulders (single sheet, double-sided
+## material). Torso-node space; longer at the back, frayed hem.
+static func ghillie_shawl(segs: int = 48) -> ArrayMesh:
+	var key := "ghillie_%d" % segs
+	if _cache.has(key):
+		return _cache[key] as ArrayMesh
+	var rows := [
+		[0.00, 0.500, 0.080, 0.080, 0.012],
+		[0.22, 0.455, 0.175, 0.140, 0.010],
+		[0.50, 0.380, 0.258, 0.182, 0.008],
+		[0.78, 0.290, 0.272, 0.196, 0.010],
+		[1.00, 0.205, 0.268, 0.198, 0.012],
+	]
+	var rings: Array = []
+	for row in rows:
+		var v: float = row[0]
+		var ring: Array = []
+		for s in range(segs + 1):
+			var u := float(s) / float(segs)
+			var theta := u * TAU
+			var sx := -sin(theta)
+			var cz := cos(theta)
+			var back := clampf(cz, 0.0, 1.0)
+			var front := clampf(-cz, 0.0, 1.0)
+			# Hash-based fray: alternating long and short tatters at the hem.
+			var hsh := fposmod(sin(float(s % segs) * 12.9898) * 43758.5453, 1.0)
+			var lump := 1.0 + (hsh - 0.5) * 0.10 * v
+			var y: float = float(row[1]) - back * 0.07 * v * v + front * 0.05 * v * v
+			if v >= 0.99:
+				y -= hsh * 0.075
+			ring.append(Vector3(sx * float(row[2]) * lump, y, cz * float(row[3]) * lump + float(row[4])))
+		rings.append({"v": v, "pts": ring})
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_closed_loft(st, rings, false, false, false)
+	# Burlap tatters: hanging strips off the hem and a layer over the shoulders.
+	for layer in [[2, 0.05, 0.09], [3, 0.05, 0.10], [4, 0.07, 0.13]]:
+		var ring_pts: Array = rings[int(layer[0])].pts
+		for k in segs:
+			var hsh := fposmod(sin(float(k * 7 + int(layer[0]) * 31) * 78.233) * 43758.5453, 1.0)
+			var base: Vector3 = ring_pts[k]
+			var outv := Vector3(base.x, 0.0, base.z - 0.01)
+			outv = outv.normalized() if outv.length_squared() > 0.0001 else Vector3.FORWARD
+			var tang := Vector3(outv.z, 0.0, -outv.x)
+			var length: float = float(layer[1]) + hsh * float(layer[2])
+			var w := 0.010 + hsh * 0.008
+			var swing := tang * (hsh - 0.5) * 0.03
+			var p0 := base + outv * 0.004
+			var p1 := p0 + Vector3.DOWN * length * 0.5 + outv * 0.010 + swing * 0.5
+			var p2 := p0 + Vector3.DOWN * length + outv * 0.022 + swing
+			var pts := [p0, p1, p2]
+			var ws := [w, w * 0.85, w * 0.45]
+			for j in 2:
+				var a0: Vector3 = pts[j] - tang * float(ws[j])
+				var a1: Vector3 = pts[j] + tang * float(ws[j])
+				var b0: Vector3 = pts[j + 1] - tang * float(ws[j + 1])
+				var b1: Vector3 = pts[j + 1] + tang * float(ws[j + 1])
+				var v0 := float(j) * 0.5
+				var v1 := v0 + 0.5
+				_add_tri(st, a0, Vector2(0.0, v0), b0, Vector2(0.0, v1), a1, Vector2(1.0, v0))
+				_add_tri(st, a1, Vector2(1.0, v0), b0, Vector2(0.0, v1), b1, Vector2(1.0, v1))
+	var mesh := _commit_smooth(st, true)
+	_cache[key] = mesh
+	return mesh

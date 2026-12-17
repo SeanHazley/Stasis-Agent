@@ -175,7 +175,7 @@ static func build(root: Node3D) -> Dictionary:
 	]
 
 	var pickups: Array[Dictionary] = [
-		{"pos": Vector3(14.0, 3.5, 116.5), "weapon_id": "smg", "label": "VX-9 SUPPRESSED SMG"},
+		{"pos": Vector3(14.0, 3.5, 116.5), "weapon_id": "smg", "label": "VX-9 SMG"},
 		{"pos": Vector3(-24.0, -1.0, 52.0), "weapon_id": "shotgun", "label": "GALA-12 PUMP SHOTGUN"},
 		{"pos": Vector3(-26.0, 6.0, 8.0), "weapon_id": "rifle", "label": "MERIDIAN DMR"},
 		{"pos": Vector3(24.0, 2.0, -12.0), "weapon_id": "magnum", "label": "BLACKHAWK .50 MAGNUM"},
@@ -265,15 +265,24 @@ static func _build_dawn(parent: Node3D) -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.52, 0.54, 0.64)
-	env.ambient_light_energy = 0.72
+	env.ambient_light_color = Color(0.48, 0.52, 0.64)
+	env.ambient_light_energy = 0.58
+	# Light dawn haze only: the old peach wall of fog washed the whole skyline flat.
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.70, 0.64, 0.68)
-	env.fog_density = 0.0062
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+	env.fog_light_color = Color(0.60, 0.56, 0.62)
+	env.fog_density = 0.0024
+	env.fog_sky_affect = 0.25
 	env.glow_enabled = true
-	env.glow_intensity = 0.45
-	env.glow_bloom = 0.1
+	env.glow_intensity = 0.36
+	env.glow_bloom = 0.04
+	env.glow_hdr_threshold = 1.1
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.0
+	env.tonemap_white = 5.5
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.12
+	env.adjustment_saturation = 1.08
 	var we := WorldEnvironment.new()
 	we.name = "SkylineDawn"
 	we.environment = env
@@ -281,9 +290,17 @@ static func _build_dawn(parent: Node3D) -> void:
 	var sun := DirectionalLight3D.new()
 	sun.name = "DawnSun"
 	sun.light_color = Color(1.0, 0.76, 0.58)
-	sun.light_energy = 1.35
+	sun.light_energy = 1.55
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.04
+	sun.shadow_bias = 0.025
+	sun.shadow_normal_bias = 0.9
+	sun.shadow_blur = 0.75
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 90.0
+	sun.directional_shadow_split_1 = 0.07
+	sun.directional_shadow_split_2 = 0.18
+	sun.directional_shadow_split_3 = 0.42
+	sun.directional_shadow_blend_splits = true
 	sun.rotation_degrees = Vector3(-20.0, 68.0, 0.0)
 	parent.add_child(sun)
 	var fill := DirectionalLight3D.new()

@@ -169,6 +169,11 @@ func _ripple(pos: Vector3, radius: float, base_delay: float) -> void:
 
 func on_enemy_died(enemy: Node3D) -> void:
 	var cause := str(enemy.get("death_cause"))
+	# A guard dropped by a suppressed weapon (head, body or execute volley) falls silently.
+	if cause in ["head", "body", "execute"]:
+		var player := enemy.get_tree().get_first_node_in_group("player")
+		if player != null and player.has_method("is_weapon_suppressed") and bool(player.call("is_weapon_suppressed")):
+			return
 	var quiet := cause == "takedown"
 	noise(enemy.global_position, 5.0 if quiet else 12.0)
 

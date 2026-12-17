@@ -4,14 +4,18 @@ shader_type canvas_item;
 
 uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_linear;
 
-uniform float painterly_strength : hint_range(0.0, 1.0) = 0.46;
-uniform float brush_radius : hint_range(1.0, 4.0) = 1.48;
+uniform float painterly_strength : hint_range(0.0, 1.0) = 0.22;
+uniform float brush_radius : hint_range(1.0, 4.0) = 1.25;
 uniform float edge_strength : hint_range(0.0, 1.0) = 0.24;
 uniform float canvas_strength : hint_range(0.0, 0.2) = 0.016;
 uniform float vignette_strength : hint_range(0.0, 1.0) = 0.28;
 uniform float detail_protection : hint_range(0.0, 1.0) = 0.94;
-uniform float halation_strength : hint_range(0.0, 0.5) = 0.18;
-uniform float sharp_strength : hint_range(0.0, 1.0) = 0.28;
+uniform float halation_strength : hint_range(0.0, 0.5) = 0.11;
+uniform float sharp_strength : hint_range(0.0, 1.0) = 0.08;
+// Contrast-adaptive sharpening (AMD CAS style): strong on soft detail, gentle on hard edges.
+uniform float cas_sharpness : hint_range(0.0, 1.0) = 0.45;
+// Wide-radius local contrast ("clarity") lift, luma only.
+uniform float clarity : hint_range(0.0, 1.0) = 0.16;
 // 0..1: temporal grade while time is slowed or stopped (cyan shadows, brass highlights).
 uniform float chrono : hint_range(0.0, 1.0) = 0.0;
 // 0..1: drains colour when the operative falls.
@@ -57,7 +61,7 @@ void fragment() {
 	vec3 base_col = texture(screen_texture, SCREEN_UV).rgb;
 
 	// 1. Luminance + Chromatic Edge & Fine-Detail Detection (4-tap cross)
-	vec2 e_px = SCREEN_PIXEL_SIZE * 1.15;
+	vec2 e_px = SCREEN_PIXEL_SIZE;
 	vec3 col_l = texture(screen_texture, SCREEN_UV - vec2(e_px.x, 0.0)).rgb;
 	vec3 col_r = texture(screen_texture, SCREEN_UV + vec2(e_px.x, 0.0)).rgb;
 	vec3 col_u = texture(screen_texture, SCREEN_UV - vec2(0.0, e_px.y)).rgb;
@@ -75,6 +79,18 @@ void fragment() {
 
 	vec3 avg4 = (col_l + col_r + col_u + col_d) * 0.25;
 	float laplacian = length(base_col - avg4);
+
+	// 1b. Contrast-adaptive sharpen on the raw frame. The amount scales down where the
+	//     local neighbourhood already spans a wide range, so edges never ring or halo.
+	vec3 mn = min(base_col, min(min(col_l, col_r), min(col_u, col_d)));
+	vec3 mx = max(base_col, max(max(col_l, col_r), max(col_u, col_d)));
+	vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));
+	vec3 cas_w = amp * -mix(0.125, 0.2, cas_sharpness);
+	vec3 cas_col = clamp(
+		(base_col + (col_l + col_r + col_u + col_d) * cas_w) / (1.0 + 4.0 * cas_w),
+		0.0, 1.0
+	);
+	base_col = mix(base_col, cas_col, step(0.001, cas_sharpness));
 
 	// 2. Contour-Aligned Anisotropic Kuwahara Oil-Brush Filter (16 taps, smooth variance weighting)
 	vec2 grad = vec2(l_gx, l_gy);
@@ -122,6 +138,23 @@ void fragment() {
 	float eff_painterly = painterly_strength * (1.0 - detail_mask);
 	vec3 col = mix(base_col, kuwahara_col, eff_painterly);
 
+	// Local contrast lift: compare against a wide (~7px) diagonal blur and push luma away
+	// from it, mid-tones only, so forms separate from flat haze without crushing ends.
+	if (clarity > 0.001) {
+		vec2 wpx = SCREEN_PIXEL_SIZE * 7.0;
+		vec3 wide = (
+			texture(screen_texture, SCREEN_UV + vec2(wpx.x, wpx.y)).rgb +
+			texture(screen_texture, SCREEN_UV + vec2(-wpx.x, wpx.y)).rgb +
+			texture(screen_texture, SCREEN_UV + vec2(wpx.x, -wpx.y)).rgb +
+			texture(screen_texture, SCREEN_UV + vec2(-wpx.x, -wpx.y)).rgb +
+			avg4 * 2.0
+		) / 6.0;
+		float lc = luma3(col);
+		float ld = clamp(lc - luma3(wide), -0.18, 0.18);
+		float mid_w = smoothstep(0.02, 0.22, lc) * (1.0 - smoothstep(0.72, 0.98, lc));
+		col *= 1.0 + (ld * clarity * 2.2 * mid_w) / max(lc, 0.05);
+	}
+
 	// Subtle unsharp-mask crispness on fine details so normals & silhouettes pop cleanly
 	vec3 sharp_delta = base_col - avg4;
 	col += sharp_delta * (sharp_strength * (0.35 + 0.65 * detail_mask));
@@ -145,7 +178,7 @@ void fragment() {
 	col *= mix(vec3(1.0), vec3(1.05, 1.00, 0.91), smoothstep(0.45, 0.95, luma));
 	// Crisp filmic contrast curve preserving darks & highlights
 	vec3 s_col = clamp(col, 0.0, 1.0);
-	col = mix(col, s_col * s_col * (3.0 - 2.0 * s_col), 0.18);
+	col = mix(col, s_col * s_col * (3.0 - 2.0 * s_col), 0.22);
 
 	// 5. Organic Film / Fine Paper Micro-Grain (zero grid moire in open skies)
 	float grain = (hash12(floor(FRAGCOORD.xy)) - 0.5) * 2.0;

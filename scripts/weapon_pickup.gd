@@ -1,7 +1,24 @@
 class_name WeaponPickup
 extends Node3D
 
-## Ground weapon pickup for Story Mode (e.g., VX-9 SMG and .50 Magnum in The Penthouse Job).
+## Ground weapon pickup for Story Mode. Nothing on the HUD points at it from afar: walk up
+## to it and the gun lights up with an outline, with a small [E] PICK UP prompt drawn at the
+## gun itself by the HUD. A gun you already carry is stripped for its ammo automatically.
+
+const PICK_RANGE := 1.9
+const _OUTLINE_SHADER_CODE := """
+shader_type spatial;
+render_mode unshaded, cull_front, depth_draw_opaque, shadows_disabled, fog_disabled;
+uniform vec4 outline_color : source_color = vec4(1.0, 0.82, 0.46, 1.0);
+uniform float width = 0.0075;
+void vertex() {
+	VERTEX += NORMAL * width;
+}
+void fragment() {
+	ALBEDO = outline_color.rgb;
+}
+"""
+static var _outline_shader: Shader = null
 
 const _PropUtil := preload("res://scripts/prop_util.gd")
 
@@ -11,7 +28,9 @@ var collected := false
 var dropped_mag := -1
 var dropped_res := -1
 var _armed := true
-var _prompt: Label3D = null
+var highlighted := false
+var _outline_mat: ShaderMaterial = null
+var _ring_mat: StandardMaterial3D = null
 
 var _bob_phase := 0.0
 var _age := 0.0
@@ -63,22 +82,58 @@ func _process(delta: float) -> void:
 	off.y = 0.0
 	var dist := off.length()
 	if not _armed:
-		# A gun Nocturne just dropped: wait until she steps away before offering it again.
+		# A gun Nocturne just dropped: wait until he steps away before offering it again.
 		_armed = dist > 2.8
 		return
-	var full := player.has_method("gun_slots_full_for") and bool(player.call("gun_slots_full_for", weapon_id))
-	if dist <= 2.25:
-		if full:
-			player.set("near_swap_pickup", self)
-			if _prompt:
-				_prompt.visible = true
-		else:
+	var carried := (player.get("owned_weapons") as Array).has(weapon_id) if player.get("owned_weapons") != null else false
+	if dist <= PICK_RANGE and absf(player.global_position.y - global_position.y) < 1.6:
+		if carried:
+			# Same gun already in hand: just take its ammo.
 			_collect(player)
+			return
+		var cur: Variant = player.get("near_swap_pickup")
+		var cur_ok: bool = cur != null and is_instance_valid(cur) and cur != self
+		if not cur_ok or (cur as Node3D).global_position.distance_to(player.global_position) > dist:
+			player.set("near_swap_pickup", self)
+		_set_highlight(player.get("near_swap_pickup") == self)
 	else:
 		if player.get("near_swap_pickup") == self:
 			player.set("near_swap_pickup", null)
-		if _prompt:
-			_prompt.visible = false
+		_set_highlight(false)
+	if highlighted and _outline_mat:
+		var k := 0.75 + 0.25 * sin(_age * 5.0)
+		_outline_mat.set_shader_parameter("outline_color", Color(1.0, 0.82, 0.46).lerp(Color(1.0, 0.95, 0.82), k - 0.5))
+
+
+## True when picking this up would swap out the gun in hand (both slots full).
+func would_swap() -> bool:
+	var player := get_tree().get_first_node_in_group("player")
+	return player != null and player.has_method("gun_slots_full_for") and bool(player.call("gun_slots_full_for", weapon_id))
+
+
+func _set_highlight(on: bool) -> void:
+	if on == highlighted:
+		return
+	highlighted = on
+	if _outline_mat == null:
+		if _outline_shader == null:
+			_outline_shader = Shader.new()
+			_outline_shader.code = _OUTLINE_SHADER_CODE
+		_outline_mat = ShaderMaterial.new()
+		_outline_mat.shader = _outline_shader
+	_apply_overlay(_visual, _outline_mat if on else null)
+	if _ring_mat:
+		_ring_mat.emission_energy_multiplier = 4.2 if on else 1.4
+		_ring_mat.albedo_color.a = 0.75 if on else 0.32
+
+
+func _apply_overlay(n: Node, mat: Material) -> void:
+	if n == null:
+		return
+	for c in n.get_children():
+		if c is GeometryInstance3D:
+			(c as GeometryInstance3D).material_overlay = mat
+		_apply_overlay(c, mat)
 
 
 ## Called on a gun the player swapped out so it keeps its ammo and doesn't bounce straight back.
@@ -92,6 +147,8 @@ func _collect(player: Node3D) -> void:
 	if collected:
 		return
 	collected = true
+	if player.get("near_swap_pickup") == self:
+		player.set("near_swap_pickup", null)
 	if player.has_method("collect_story_weapon"):
 		player.call("collect_story_weapon", weapon_id, dropped_mag, dropped_res)
 	Fx.gel_burst(self, global_position + Vector3(0.0, 0.65, 0.0))
@@ -122,7 +179,9 @@ func _build_mesh() -> void:
 	rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	rmat.emission_enabled = true
 	rmat.emission = Color(0.98, 0.68, 0.28)
-	rmat.emission_energy_multiplier = 2.6
+	rmat.emission_energy_multiplier = 1.4
+	rmat.albedo_color.a = 0.32
+	_ring_mat = rmat
 	ring_mesh.material = rmat
 	_ring = MeshInstance3D.new()
 	_ring.name = "PickupRing"
@@ -130,19 +189,6 @@ func _build_mesh() -> void:
 	_ring.position = Vector3(0.0, 0.04, 0.0)
 	_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_ring)
-
-	_prompt = Label3D.new()
-	_prompt.text = "[E]  SWAP FOR %s" % display_name
-	_prompt.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_prompt.no_depth_test = true
-	_prompt.fixed_size = true
-	_prompt.pixel_size = 0.0011
-	_prompt.font_size = 22
-	_prompt.outline_size = 8
-	_prompt.modulate = Color(1.0, 0.86, 0.6)
-	_prompt.position = Vector3(0.0, 1.45, 0.0)
-	_prompt.visible = false
-	add_child(_prompt)
 
 	var glow := OmniLight3D.new()
 	glow.light_color = Color(1.0, 0.72, 0.34)

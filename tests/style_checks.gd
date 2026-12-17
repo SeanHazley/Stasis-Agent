@@ -95,9 +95,12 @@ static func _surface(mi: MeshInstance3D) -> Dictionary:
 	var metal := -1.0
 	var emission := 0.0
 	var kind := "none"
+	var is_lens := false
 	if mat is StandardMaterial3D:
 		var standard := mat as StandardMaterial3D
 		kind = "standard"
+		# Glasses / goggle lenses are meant to be glossy (EnemyTex.lens: rim-lit, specular 0.8).
+		is_lens = standard.rim_enabled and standard.metallic_specular >= 0.8 and standard.roughness < 0.3
 		rough = standard.roughness
 		metal = standard.metallic
 		emission = standard.emission_energy_multiplier if standard.emission_enabled else 0.0
@@ -113,9 +116,15 @@ static func _surface(mi: MeshInstance3D) -> Dictionary:
 			segs = (mi.mesh as CapsuleMesh).radial_segments
 		elif mi.mesh is CylinderMesh:
 			segs = (mi.mesh as CylinderMesh).radial_segments
+	var ext := Vector3.ZERO
+	if mi.mesh:
+		ext = mi.mesh.get_aabb().size * mi.scale.abs()
 	return {
 		"name": mi.name,
 		"mesh": mesh_type,
+		"merged": mi.mesh is ArrayMesh and str(mi.name).begins_with("Kit"),
+		# Small trim (lenses, indicator LEDs, cables) is exempt from the matte / dense-curve rules.
+		"detail": is_lens or ext.length() < 0.06 or minf(ext.x, minf(ext.y, ext.z)) < 0.015,
 		"segments": segs,
 		"material": kind,
 		"roughness": rough,
@@ -124,11 +133,17 @@ static func _surface(mi: MeshInstance3D) -> Dictionary:
 	}
 
 
+## Characters and guns read as matte / satin. Armour shells sit at ~0.6 by design.
+const MATTE_MIN := 0.55
+
+
 static func _matte_weapon(rows: Array) -> bool:
 	if rows.is_empty():
 		return false
 	for row in rows:
-		if float(row.roughness) < 0.7:
+		if bool(row.detail):
+			continue
+		if float(row.roughness) < MATTE_MIN:
 			return false
 		if float(row.emission) > 0.35:
 			return false
@@ -138,14 +153,19 @@ static func _matte_weapon(rows: Array) -> bool:
 static func _has_cylinder(rows: Array) -> bool:
 	var boxes := 0
 	var cylinders := 0
+	var merged := false
 	for row in rows:
+		if bool(row.merged):
+			# Enemy kit is merged into one mesh per material at configure(); the
+			# primitives are no longer separate nodes to count.
+			merged = true
 		if str(row.mesh) == "BoxMesh":
 			boxes += 1
 		if str(row.mesh) == "CylinderMesh":
 			cylinders += 1
-			if int(row.segments) < 24:
+			if int(row.segments) < 24 and not bool(row.detail):
 				return false
-	return cylinders > 0 and boxes > 0
+	return merged or (cylinders > 0 and boxes > 0)
 
 
 static func _has_grip(gun: Node) -> bool:
@@ -168,6 +188,8 @@ static func _barrel_center_z(gun: Node) -> float:
 
 static func _curves_dense(rows: Array) -> bool:
 	for row in rows:
+		if bool(row.detail):
+			continue
 		var mesh := str(row.mesh)
 		var segs := int(row.segments)
 		if mesh == "SphereMesh" and segs < 32:
@@ -208,9 +230,11 @@ static func _lit_characters(player: Node, enemy: Node) -> bool:
 	for row in rows:
 		if str(row.material) == "shader":
 			return false
-		if float(row.roughness) < 0.7:
+		if bool(row.detail):
+			continue
+		if float(row.roughness) < MATTE_MIN:
 			return false
-		if float(row.metallic) > 0.2 and float(row.roughness) >= 0.7:
+		if float(row.metallic) > 0.2 and float(row.roughness) >= MATTE_MIN:
 			metal = true
 		if float(row.metallic) > 0.2 and str(row.mesh) == "CapsuleMesh":
 			return false

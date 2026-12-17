@@ -14,9 +14,9 @@ const STORY_LEVELS: Dictionary = {
 	"story_penthouse": {
 		"id": "story_penthouse",
 		"mission_code": "MISSION 01",
-		"name": "MISSION 01 // THE PENTHOUSE JOB",
+		"name": "MISSION 01 // PENTHOUSE",
 		"location": "STORY MODE // UPPER SPIRES SOVEREIGN GALA",
-		"description": "Infiltrate a private penthouse gala high in the Upper Spires as Nocturne. Breach the marble ballroom and velvet gallery, fight through syndicate security, steal the Vault Ledger from the Host's Study, and exfiltrate via the Skybridge Helipad.",
+		"description": "Infiltrate a private gala at the top of an Upper Spires tower and climb it floor by floor: the ballroom, the grand staircase to the velvet gallery, the stairwell to the conservatory and its mezzanines, then the Host's Study. Steal the Vault Ledger and exfiltrate across the Skybridge to the helipad.",
 		"accent": Color(0.92, 0.72, 0.36),
 	},
 	"story_citadel": {

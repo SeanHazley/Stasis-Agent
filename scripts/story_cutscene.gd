@@ -88,7 +88,7 @@ const CHARS_PER_SEC := 54.0
 
 var active: bool = false
 var _lines: Array[Dictionary] = []
-var _mission_title: String = "MISSION 01 // THE PENTHOUSE JOB"
+var _mission_title: String = "MISSION 01 // PENTHOUSE"
 var _line_idx: int = 0
 var _reveal_chars: float = 0.0
 var _clock: float = 0.0
@@ -128,7 +128,7 @@ func _load_portraits() -> void:
 			_portraits[key] = tex
 
 
-func start(lines: Array = MISSION1_DIALOGUE, mission_title: String = "MISSION 01 // THE PENTHOUSE JOB") -> void:
+func start(lines: Array = MISSION1_DIALOGUE, mission_title: String = "MISSION 01 // PENTHOUSE") -> void:
 	_lines.clear()
 	for entry in lines:
 		if entry is Dictionary:

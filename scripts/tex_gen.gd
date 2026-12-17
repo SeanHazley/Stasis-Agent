@@ -136,6 +136,9 @@ static func _make_mat(
 	rim_tint_val: float = 0.45
 ) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
+	# Trilinear + anisotropic: keeps floors and walls sharp at grazing angles instead of
+	# smearing into the lowest mip.
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	mat.albedo_color = tint
 	mat.albedo_texture = tex["albedo"] as Texture2D
 	mat.roughness = maxf(rough, MIN_ROUGH)

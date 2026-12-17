@@ -206,9 +206,9 @@ func _run() -> void:
 	var route := [
 		["terrace", Vector3(0.0, 0.1, 62.0)],
 		["ballroom", Vector3(0.0, 0.1, 36.0)],
-		["gallery", Vector3(0.0, 0.1, -9.0)],
-		["conservatory", Vector3(0.0, 0.1, -52.0)],
-		["study", Vector3(0.0, 0.55, -95.0)],
+		["gallery", Vector3(0.0, 4.6, -21.0)],
+		["conservatory", Vector3(0.0, 9.1, -76.0)],
+		["study", Vector3(0.0, 14.05, -131.0)],
 	]
 	for leg in route:
 		var room := str(leg[0])
@@ -238,13 +238,35 @@ func _run() -> void:
 		_check(spawned > 0, "%s gets reinforcements during the fight (%d arrived)" % [room, spawned])
 		await _shot("s_%s_fight" % room)
 
-	# 5) Reinforcement routing across rooms: a hostile spawned in the gallery reaches
-	# the ballroom through the archway instead of grinding on the wall.
+	# 4b) Verticality: Nocturne really climbs the grand staircase and a mezzanine stair.
+	_kill_all()
+	await _wait(3)
+	_tp(Vector3(0.0, 0.1, -1.0), 0.0)
+	await _wait(5)
+	Input.action_press("move_forward")
+	await _secs(4.5)
+	Input.action_release("move_forward")
+	await _wait(5)
+	var sp := _player().global_position
+	_check(sp.y > 4.0 and sp.z < -16.0, "grand staircase climbs to the gallery floor (at %s)" % str(sp.snapped(Vector3.ONE * 0.1)))
+	await _shot("s_grand_staircase")
+	_tp(Vector3(12.9, 9.1, -111.0), PI)
+	await _wait(5)
+	Input.action_press("move_forward")
+	await _secs(3.6)
+	Input.action_release("move_forward")
+	await _wait(5)
+	sp = _player().global_position
+	_check(sp.y > 13.5, "mezzanine stair reaches the conservatory balcony (at %s)" % str(sp.snapped(Vector3.ONE * 0.1)))
+	await _shot("s_mezzanine")
+
+	# 5) Reinforcement routing across rooms: a hostile spawned in the gallery comes down
+	# the grand staircase into the ballroom instead of grinding on a wall.
 	_kill_all()
 	await _wait(3)
 	_tp(Vector3(0.0, 0.1, 20.0))
 	await _wait(5)
-	var runner: Node = _m.call("spawn_story_unit", "rifleman", Vector3(-8.0, 0.1, -30.0), 2, 2, false, Vector3(0.0, 0.1, 20.0), [])
+	var runner: Node = _m.call("spawn_story_unit", "rifleman", Vector3(-6.0, 4.6, -30.0), 2, 2, false, Vector3(0.0, 0.1, 20.0), [])
 	var d0 := (runner as Node3D).global_position.distance_to(p.global_position)
 	for i in 22:
 		await _secs(1.0)
@@ -257,13 +279,13 @@ func _run() -> void:
 	# 6) Save and load mid-mission.
 	_kill_all()
 	await _wait(3)
-	_tp(Vector3(0.0, 0.1, -60.0))
+	_tp(Vector3(0.0, 9.1, -84.0))
 	await _wait(5)
 	_check(bool(_m.call("save_current_game")), "mid-mission save")
 	_check(bool(_m.call("load_saved_game")), "mid-mission load")
 	await _wait(10)
 	p = _player()
-	_check(p.global_position.z < -50.0, "load restores Nocturne in the conservatory (z=%.1f)" % p.global_position.z)
+	_check(p.global_position.z < -74.0 and p.global_position.y > 8.0, "load restores Nocturne in the conservatory (z=%.1f)" % p.global_position.z)
 	var ballroom_ghosts := 0
 	for e in _alive():
 		if e.global_position.z > -4.0:
@@ -280,7 +302,7 @@ func _run() -> void:
 	_m.call("_complete_ledger_heist")
 	await _secs(6.0)
 	_check(_alive().size() >= 3, "exfil squad responds to the alarm (%d)" % _alive().size())
-	_tp(Vector3(0.0, 0.55, -126.0))
+	_tp(Vector3(0.0, 14.05, -162.0))
 	await _secs(2.0)
 	await _shot("s_skybridge_exfil")
 	var goal: Vector3 = _m.get("_story_data")["goal_pos"]

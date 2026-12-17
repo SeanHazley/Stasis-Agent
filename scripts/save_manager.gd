@@ -183,7 +183,7 @@ static func get_save_summary(path: String = DEFAULT_PATH) -> Dictionary:
 		return {
 			"exists": true,
 			"mode": "story",
-			"title": str(sspec.get("name", "MISSION 01 // THE PENTHOUSE JOB")),
+			"title": str(sspec.get("name", "MISSION 01 // PENTHOUSE")),
 			"subtitle": "MISSION 01 COMPLETE" if complete else ("STORY // %s" % char_name),
 			"detail": "HP %d%% | %s | SCORE %d" % [hp_pct, phase_txt, score_val],
 			"saved_at": saved_at,

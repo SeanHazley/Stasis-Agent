@@ -19,6 +19,8 @@ const METAL := 0.45
 
 const _TexGen := preload("res://scripts/tex_gen.gd")
 const _HumanMesh := preload("res://scripts/human_mesh.gd")
+const _EnemyTex := preload("res://scripts/enemy_tex.gd")
+static var _ecyl_cache: Dictionary = {}
 const _RunConfig := preload("res://scripts/run_config.gd")
 
 
@@ -210,14 +212,20 @@ static func pistol(parent: Node3D, _accent: Color = STEEL) -> Node3D:
 	var barrel_length := 0.12
 	var barrel_center := Vector3(0.0, 0.022, -0.155)
 	_gun_barrel(gun, 0.011, barrel_length, barrel_center, STEEL.lightened(0.08))
+	# Threaded subsonic suppressor can: the 92FS-SD is silent.
+	var can_length := 0.165
+	var can_center := barrel_center + Vector3(0.0, 0.0, -barrel_length * 0.5 - can_length * 0.5 + 0.01)
+	_gun_barrel(gun, 0.0175, can_length, can_center, STEEL.darkened(0.35))
+	_gun_barrel(gun, 0.0185, 0.012, can_center + Vector3(0.0, 0.0, can_length * 0.5 - 0.006), STEEL.darkened(0.2))
+	_gun_barrel(gun, 0.0185, 0.012, can_center + Vector3(0.0, 0.0, -can_length * 0.5 + 0.006), STEEL.darkened(0.2))
 	var muzzle := Marker3D.new()
 	muzzle.name = "Muzzle"
 	gun.add_child(muzzle)
-	muzzle.position = barrel_center + Vector3(0.0, 0.0, -barrel_length * 0.5 - 0.02)
+	muzzle.position = can_center + Vector3(0.0, 0.0, -can_length * 0.5 - 0.01)
 	return gun
 
 
-## 2. VX-9 Suppressed Tactical SMG
+## 2. VX-9 Tactical SMG
 static func _build_smg(parent: Node3D) -> Node3D:
 	var gun := Node3D.new()
 	gun.name = "Gun"
@@ -325,24 +333,89 @@ static func _build_coilgun(parent: Node3D) -> Node3D:
 	return gun
 
 
-## Enemy carbine, matte gunmetal + leather grip, longer barrel along local -Z.
+## Enemy carbine: AR-pattern rifle built from bevelled parts (anodised upper /
+## lower, polymer furniture, curved magazine, free-float handguard, red-dot,
+## muzzle brake). Barrel along local -Z; grip near (0,-0.04,0.04) and forend
+## near (0,-0.01,-0.15) for the arm IK.
 static func carbine(parent: Node3D, _accent: Color = STEEL) -> Node3D:
 	var gun := Node3D.new()
 	gun.name = "Gun"
 	parent.add_child(gun)
-	var grip := _gun_part(gun, Vector3(0.042, 0.10, 0.046), Vector3(0.0, -0.05, 0.04), _TexGen.leather(GRIP, 0.88))
-	grip.rotation_degrees = Vector3(14.0, 0.0, 0.0)
-	_gun_part(gun, Vector3(0.048, 0.060, 0.28), Vector3(0.0, 0.02, -0.06), _TexGen.gunmetal(STEEL, METAL_ROUGH, METAL))
-	_gun_part(gun, Vector3(0.040, 0.056, 0.12), Vector3(0.0, 0.01, 0.11), _TexGen.armor(STEEL.darkened(0.1), 0.80, 0.30))
-	_gun_part(gun, Vector3(0.032, 0.11, 0.050), Vector3(0.0, -0.048, -0.07), _TexGen.gunmetal(STEEL.darkened(0.06), METAL_ROUGH, METAL))
-	var barrel_length := 0.22
-	var barrel_center := Vector3(0.0, 0.018, -0.27)
-	_gun_barrel(gun, 0.013, barrel_length, barrel_center, BRUSHED_STEEL)
+	var recv := _EnemyTex.shell(Color(0.11, 0.11, 0.12), 0.62, 0.35)
+	var poly := _EnemyTex.shell(Color(0.13, 0.125, 0.12), 0.8)
+	var steel_m := _EnemyTex.steel(Color(0.16, 0.16, 0.17))
+	# Upper / lower receiver + top rail.
+	enemy_block(gun, Vector3(0.034, 0.040, 0.20), Vector3(0.0, 0.024, 0.0), recv, 0.008, 0.004)
+	enemy_block(gun, Vector3(0.030, 0.034, 0.15), Vector3(0.0, -0.010, 0.015), recv, 0.006, 0.004)
+	enemy_block(gun, Vector3(0.020, 0.010, 0.36), Vector3(0.0, 0.048, -0.07), recv, 0.003, 0.002)
+	# Free-float handguard.
+	enemy_block(gun, Vector3(0.040, 0.044, 0.20), Vector3(0.0, 0.021, -0.20), recv, 0.012, 0.006)
+	# Curved 30-rd magazine (two segments) + pistol grip + trigger guard.
+	enemy_block(gun, Vector3(0.022, 0.075, 0.034), Vector3(0.0, -0.060, -0.040), poly, 0.006, 0.004, Vector3(-6.0, 0.0, 0.0))
+	enemy_block(gun, Vector3(0.022, 0.060, 0.033), Vector3(0.0, -0.118, -0.052), poly, 0.006, 0.005, Vector3(-18.0, 0.0, 0.0))
+	enemy_block(gun, Vector3(0.026, 0.085, 0.034), Vector3(0.0, -0.058, 0.060), poly, 0.010, 0.006, Vector3(20.0, 0.0, 0.0))
+	enemy_block(gun, Vector3(0.010, 0.006, 0.050), Vector3(0.0, -0.040, 0.018), recv, 0.002, 0.002)
+	# Buffer tube + adjustable stock + rubber butt pad.
+	enemy_cyl(gun, 0.013, 0.12, Vector3(0.0, 0.010, 0.145), steel_m)
+	enemy_block(gun, Vector3(0.034, 0.062, 0.10), Vector3(0.0, -0.002, 0.225), poly, 0.012, 0.008)
+	enemy_block(gun, Vector3(0.036, 0.078, 0.014), Vector3(0.0, -0.008, 0.280), _EnemyTex.rubber(Color(0.08, 0.08, 0.08)), 0.010, 0.004)
+	# Red-dot optic on a riser.
+	enemy_block(gun, Vector3(0.022, 0.014, 0.040), Vector3(0.0, 0.058, -0.005), recv, 0.004, 0.002)
+	enemy_cyl(gun, 0.016, 0.050, Vector3(0.0, 0.080, -0.005), recv, 18)
+	enemy_cyl(gun, 0.0125, 0.004, Vector3(0.0, 0.080, -0.031), _EnemyTex.glow(Color(0.30, 0.07, 0.05), 0.35), 18)
+	# Barrel, gas block, muzzle brake.
+	var barrel_length := 0.12
+	var barrel_center := Vector3(0.0, 0.021, -0.36)
+	enemy_cyl(gun, 0.0085, barrel_length, barrel_center, steel_m)
+	enemy_cyl(gun, 0.013, 0.045, barrel_center + Vector3(0.0, 0.0, -barrel_length * 0.5 - 0.02), steel_m)
 	var muzzle := Marker3D.new()
 	muzzle.name = "Muzzle"
 	gun.add_child(muzzle)
-	muzzle.position = barrel_center + Vector3(0.0, 0.0, -barrel_length * 0.5 - 0.02)
+	muzzle.position = barrel_center + Vector3(0.0, 0.0, -barrel_length * 0.5 - 0.045)
 	return gun
+
+
+## Enemy-kit instancing helpers: cached mesh + shared material via material_override
+## (keeps the cached lofted meshes shared across every soldier).
+static func enemy_mesh(parent: Node3D, mesh: Mesh, mat: Material, pos: Vector3 = Vector3.ZERO, rot_deg: Vector3 = Vector3.ZERO, role: String = "", shadow: bool = true) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.position = pos
+	mi.rotation_degrees = rot_deg
+	if not role.is_empty():
+		mi.set_meta("kit_role", role)
+	if not shadow:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	return mi
+
+
+## Bevelled block with extents `size` (x, y, z); long axis may be any of them.
+static func enemy_block(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, rc: float = 0.008, rv: float = 0.005, rot_deg: Vector3 = Vector3.ZERO, role: String = "") -> MeshInstance3D:
+	# Lofted along whichever axis is longest so the corner radius wraps the short sides.
+	if size.z >= size.y and size.z >= size.x:
+		var mi := enemy_mesh(parent, _HumanMesh.rounded_block(Vector3(size.x, size.z, size.y), rc, rv), mat, pos, Vector3.ZERO, role, size.length() > 0.08)
+		mi.basis = Basis.from_euler(rot_deg * (PI / 180.0)) * Basis(Vector3.RIGHT, PI * 0.5)
+		return mi
+	return enemy_mesh(parent, _HumanMesh.rounded_block(size, rc, rv), mat, pos, rot_deg, role, size.length() > 0.08)
+
+
+## Cylinder lying along local Z (barrels, scopes, canisters when rotated).
+static func enemy_cyl(parent: Node3D, radius: float, length: float, pos: Vector3, mat: Material, segs: int = 16, rot_deg: Vector3 = Vector3(90.0, 0.0, 0.0), role: String = "") -> MeshInstance3D:
+	var key := "ecyl_%.4f_%.4f_%d" % [radius, length, segs]
+	var mesh: CylinderMesh
+	if _ecyl_cache.has(key):
+		mesh = _ecyl_cache[key] as CylinderMesh
+	else:
+		mesh = CylinderMesh.new()
+		mesh.top_radius = radius
+		mesh.bottom_radius = radius
+		mesh.height = length
+		mesh.radial_segments = segs
+		mesh.rings = 1
+		_ecyl_cache[key] = mesh
+	return enemy_mesh(parent, mesh, mat, pos, rot_deg, role, radius > 0.02 or length > 0.15)
 
 
 ## Builds one articulated leg (hip -> thigh -> knee/shin -> kneepad -> combat boot).
@@ -802,63 +875,250 @@ static func build_sunglasses(head: Node3D) -> Node3D:
 	return glasses
 
 
+## Muted, warm field palettes (coyote / olive / khaki): they separate from the
+## cool blue-grey environment sets without the toy-like saturated cloth.
+const ENEMY_PALETTES: Array = [
+	{"shirt": Color(0.40, 0.35, 0.27), "pants": Color(0.37, 0.32, 0.25), "carrier": Color(0.34, 0.29, 0.21), "pouch": Color(0.32, 0.27, 0.20), "helmet": Color(0.36, 0.31, 0.24), "boots": Color(0.27, 0.21, 0.15), "gloves": Color(0.16, 0.14, 0.12), "belt": Color(0.20, 0.18, 0.15), "pad": Color(0.15, 0.14, 0.13)},
+	{"shirt": Color(0.29, 0.30, 0.22), "pants": Color(0.27, 0.28, 0.21), "carrier": Color(0.25, 0.26, 0.19), "pouch": Color(0.23, 0.24, 0.18), "helmet": Color(0.26, 0.27, 0.20), "boots": Color(0.13, 0.12, 0.11), "gloves": Color(0.13, 0.13, 0.12), "belt": Color(0.17, 0.17, 0.14), "pad": Color(0.14, 0.14, 0.13)},
+	{"shirt": Color(0.42, 0.34, 0.26), "pants": Color(0.30, 0.27, 0.22), "carrier": Color(0.29, 0.25, 0.19), "pouch": Color(0.27, 0.23, 0.18), "helmet": Color(0.31, 0.27, 0.21), "boots": Color(0.20, 0.15, 0.11), "gloves": Color(0.15, 0.13, 0.11), "belt": Color(0.16, 0.14, 0.12), "pad": Color(0.14, 0.13, 0.12)},
+]
+
+
+## Material for one recolourable piece of enemy kit (see `kit_role` meta).
+static var _merge_cache: Dictionary = {}
+static var _fmt_cache: Dictionary = {}
+
+
+## Vertex-format bitmask of a single-surface triangle mesh (-1 if it can't be merged).
+static func _mesh_format(mesh: Mesh) -> int:
+	var id := mesh.get_instance_id()
+	if _fmt_cache.has(id):
+		return int(_fmt_cache[id])
+	var fmt := -1
+	if mesh is ArrayMesh and (mesh as ArrayMesh).surface_get_primitive_type(0) != Mesh.PRIMITIVE_TRIANGLES:
+		fmt = -1
+	else:
+		var arrays := mesh.surface_get_arrays(0)
+		fmt = 0
+		for i in arrays.size():
+			if arrays[i] != null:
+				fmt |= 1 << i
+	_fmt_cache[id] = fmt
+	return fmt
+
+
+## Folds each joint's kit pieces into one mesh per material, so a guard costs a few dozen
+## draw calls and transform updates instead of hundreds. Only plain, visible, single-surface
+## pieces with no children are merged (sub-joints, the hand grenade and the muzzle stay
+## separate), and only pieces with identical vertex formats share a mesh. Results are cached
+## by their exact piece list, so reinforcements of the same look reuse them.
+static func merge_enemy_meshes(root: Node3D) -> int:
+	var parents: Array[Node] = [root]
+	for n in root.find_children("*", "Node3D", true, false):
+		if not (n is MeshInstance3D):
+			parents.append(n)
+	var removed := 0
+	for par in parents:
+		removed += _merge_children(par as Node3D)
+	return removed
+
+
+static func _merge_children(parent: Node3D) -> int:
+	var groups: Dictionary = {}
+	for c in parent.get_children():
+		var mi := c as MeshInstance3D
+		if mi == null or mi.get_child_count() > 0 or not mi.visible or mi.mesh == null:
+			continue
+		if mi.material_override == null or mi.mesh.get_surface_count() != 1:
+			continue
+		var fmt := _mesh_format(mi.mesh)
+		if fmt < 0:
+			continue
+		var key := "%d|%d|%d|%s" % [mi.material_override.get_instance_id(), mi.cast_shadow, fmt, str(mi.get_meta("kit_role", ""))]
+		if not groups.has(key):
+			groups[key] = []
+		(groups[key] as Array).append(mi)
+	var removed := 0
+	for key in groups:
+		var arr: Array = groups[key]
+		if arr.size() < 2:
+			continue
+		var sig := str(key)
+		for m in arr:
+			var mi := m as MeshInstance3D
+			sig += "|%d:%s" % [mi.mesh.get_instance_id(), str(mi.transform)]
+		var merged: ArrayMesh = _merge_cache.get(sig)
+		if merged == null:
+			var st := SurfaceTool.new()
+			for m in arr:
+				var mi := m as MeshInstance3D
+				st.append_from(mi.mesh, 0, mi.transform)
+			merged = st.commit()
+			_merge_cache[sig] = merged
+		var first := arr[0] as MeshInstance3D
+		var out := MeshInstance3D.new()
+		out.name = "Kit"
+		out.mesh = merged
+		out.material_override = first.material_override
+		out.cast_shadow = first.cast_shadow
+		var role := str(first.get_meta("kit_role", ""))
+		if not role.is_empty():
+			out.set_meta("kit_role", role)
+		parent.add_child(out)
+		for m in arr:
+			parent.remove_child(m)
+			(m as Node).queue_free()
+			removed += 1
+		removed -= 1
+	return removed
+
+
+static func enemy_kit_material(role: String, col: Color) -> StandardMaterial3D:
+	match role:
+		"shirt", "pants":
+			return _EnemyTex.camo(col)
+		"carrier", "belt":
+			return _EnemyTex.nylon(col)
+		"pouch":
+			return _EnemyTex.cordura(col)
+		"helmet":
+			return _EnemyTex.shell(col, 0.82)
+		_:
+			return _EnemyTex.rubber(col)
+
+
+## Enemy leg: baggy ripstop trouser thigh with a cargo pocket, knee pad, shin,
+## laced combat boot on a lugged sole.
+static func _build_enemy_leg(parent: Node3D, node_name: String, shin_name: String, pos: Vector3, side: float, pal: Dictionary) -> Dictionary:
+	var leg := Node3D.new()
+	leg.name = node_name
+	leg.position = pos
+	parent.add_child(leg)
+	var pants := enemy_kit_material("pants", pal.pants)
+	enemy_mesh(leg, _HumanMesh.thigh(24, 1.10), pants, Vector3.ZERO, Vector3.ZERO, "pants")
+	# Cargo pocket + flap on the outer thigh.
+	enemy_block(leg, Vector3(0.026, 0.105, 0.086), Vector3(side * 0.083, -0.205, -0.004), pants, 0.012, 0.010, Vector3(0.0, 0.0, side * 4.0), "pants")
+	enemy_block(leg, Vector3(0.030, 0.026, 0.090), Vector3(side * 0.085, -0.150, -0.004), pants, 0.012, 0.008, Vector3(0.0, 0.0, side * 4.0), "pants")
+
+	var shin := Node3D.new()
+	shin.name = shin_name
+	shin.position = Vector3(0.0, -0.41, 0.0)
+	leg.add_child(shin)
+	var shin_parts: Dictionary = _HumanMesh.shin_and_kneepad(24, 1.10)
+	enemy_mesh(shin, shin_parts.shin, pants, Vector3.ZERO, Vector3.ZERO, "pants")
+	enemy_mesh(shin, shin_parts.kneepad, enemy_kit_material("pad", pal.pad), Vector3.ZERO, Vector3.ZERO, "pad")
+	var boot_parts: Dictionary = _HumanMesh.combat_boot(24)
+	enemy_mesh(shin, boot_parts.boot, enemy_kit_material("boots", pal.boots), Vector3.ZERO, Vector3.ZERO, "boots")
+	enemy_mesh(shin, boot_parts.sole, _EnemyTex.rubber(Color(0.09, 0.085, 0.08)), Vector3.ZERO, Vector3.ZERO)
+	return {"leg": leg, "shin": shin}
+
+
+## Enemy arm: combat-shirt sleeve with a velcro patch, forearm cuff, glove.
+static func _build_enemy_arm(parent: Node3D, node_name: String, forearm_name: String, pos: Vector3, is_right: bool, pal: Dictionary) -> Dictionary:
+	var arm := Node3D.new()
+	arm.name = node_name
+	arm.position = pos
+	parent.add_child(arm)
+	var shirt := enemy_kit_material("shirt", pal.shirt)
+	var side := 1.0 if is_right else -1.0
+	enemy_mesh(arm, _HumanMesh.upper_arm(24, true), shirt, Vector3.ZERO, Vector3.ZERO, "shirt")
+	# Sleeve pocket / patch panel on the outer shoulder.
+	enemy_block(arm, Vector3(0.012, 0.070, 0.064), Vector3(side * 0.054, -0.085, -0.002), enemy_kit_material("pouch", pal.pouch), 0.008, 0.005, Vector3(0.0, 0.0, side * -6.0), "pouch")
+
+	var fore := Node3D.new()
+	fore.name = forearm_name
+	fore.position = Vector3(0.0, -0.27, 0.0)
+	arm.add_child(fore)
+	enemy_mesh(fore, _HumanMesh.forearm(24, true), shirt, Vector3.ZERO, Vector3.ZERO, "shirt")
+	enemy_mesh(fore, _HumanMesh.gloved_hand(is_right, 24), enemy_kit_material("gloves", pal.gloves), Vector3(0.0, -0.235, 0.0), Vector3.ZERO, "gloves")
+	return {"arm": arm, "forearm": fore}
+
+
 static func build_enemy_body(visual: Node3D) -> Dictionary:
-	# Warm khaki / rust / olive drab: these separate from the cool blue-grey sets.
-	var washes: Array[Color] = [
-		Color(0.50, 0.40, 0.28),
-		Color(0.52, 0.30, 0.22),
-		Color(0.40, 0.42, 0.26),
-	]
-	var cloth: Color = washes[randi() % washes.size()]
-	var plate := Color(0.20, 0.22, 0.26)
-	var boot := Color(0.13, 0.13, 0.14)
+	var pal: Dictionary = ENEMY_PALETTES[randi() % ENEMY_PALETTES.size()]
 	var skin_tones: Array[Color] = [
 		Color(0.76, 0.61, 0.52),
 		Color(0.68, 0.52, 0.43),
 		Color(0.82, 0.68, 0.59),
+		Color(0.55, 0.40, 0.31),
 	]
 	var skin_col: Color = skin_tones[randi() % skin_tones.size()]
 
-	# Articulated Legs + Kneepads + Combat Boots
-	var l_leg_d := _build_leg(visual, "LeftLeg", "LeftShin", Vector3(-0.10, 0.86, 0.0), cloth.darkened(0.08), plate, boot, 1.04)
-	var r_leg_d := _build_leg(visual, "RightLeg", "RightShin", Vector3(0.10, 0.86, 0.0), cloth.darkened(0.08), plate, boot, 1.04)
+	# Legs: trousers, knee pads, boots.
+	var l_leg_d := _build_enemy_leg(visual, "LeftLeg", "LeftShin", Vector3(-0.10, 0.86, 0.0), -1.0, pal)
+	var r_leg_d := _build_enemy_leg(visual, "RightLeg", "RightShin", Vector3(0.10, 0.86, 0.0), 1.0, pal)
 
-	# Torso + Contoured Ballistic Plate Carrier + Collar Guard + Pouches + Belt
+	# Torso: combat shirt, plate carrier with shoulder straps, mock collar, battle belt.
 	var torso := Node3D.new()
 	torso.name = "Torso"
 	torso.position = Vector3(0.0, 0.98, 0.0)
 	visual.add_child(torso)
-	_mesh_inst(torso, _HumanMesh.human_torso(32, false), _TexGen.fabric(cloth, 0.88))
-	_mesh_inst(torso, _HumanMesh.enemy_plate_carrier(32), _TexGen.armor(plate, 0.76, 0.36))
-	_mesh_inst(torso, _HumanMesh.enemy_collar_guard(24), _TexGen.armor(plate.lightened(0.04), 0.76, 0.34))
-
-	var belt_parts: Dictionary = _HumanMesh.waist_belt(28, 0.146, 0.102)
-	_mesh_inst(torso, belt_parts.strap, _TexGen.leather(boot, 0.78), Vector3(0.0, -0.02, 0.0))
-	_mesh_inst(torso, belt_parts.buckle, _TexGen.gunmetal(BRASS, 0.75, 0.52), Vector3(0.0, -0.02, 0.0))
-
-	# Sculpted rounded tactical mag pouches across chest carrier
-	var pouch_mesh := _HumanMesh.rounded_pouch(Vector3(0.064, 0.11, 0.040), 24)
+	var shirt := enemy_kit_material("shirt", pal.shirt)
+	var carrier := enemy_kit_material("carrier", pal.carrier)
+	var pouch := enemy_kit_material("pouch", pal.pouch)
+	var belt := enemy_kit_material("belt", pal.belt)
+	var hardware := _EnemyTex.shell(Color(0.12, 0.12, 0.12), 0.7, 0.2)
+	enemy_mesh(torso, _HumanMesh.human_torso(32, false), shirt, Vector3.ZERO, Vector3.ZERO, "shirt")
+	enemy_mesh(torso, _HumanMesh.enemy_gaiter(1.0), shirt, Vector3.ZERO, Vector3.ZERO, "shirt")
+	enemy_mesh(torso, _HumanMesh.enemy_carrier(32), carrier, Vector3.ZERO, Vector3.ZERO, "carrier")
+	for sd in [-1.0, 1.0]:
+		var s := float(sd)
+		var path: Array = [
+			Vector3(s * 0.086, 0.372, -0.122),
+			Vector3(s * 0.092, 0.428, -0.098),
+			Vector3(s * 0.097, 0.468, -0.050),
+			Vector3(s * 0.099, 0.481, 0.000),
+			Vector3(s * 0.096, 0.466, 0.052),
+			Vector3(s * 0.091, 0.424, 0.100),
+			Vector3(s * 0.086, 0.372, 0.124),
+		]
+		enemy_mesh(torso, _HumanMesh.sweep_band("e_strap_%d" % int(s), path, Vector3.RIGHT, 0.028, 0.0065), carrier, Vector3.ZERO, Vector3.ZERO, "carrier")
+	# Front: three rifle-mag pouches with flaps, admin pouch on the chest.
 	for i in 3:
-		_mesh_inst(torso, pouch_mesh, _TexGen.fabric(cloth.darkened(0.18), 0.86), Vector3(-0.078 + float(i) * 0.078, 0.14, -0.132))
+		var px := -0.068 + float(i) * 0.068
+		enemy_block(torso, Vector3(0.060, 0.092, 0.034), Vector3(px, 0.112, -0.137), pouch, 0.010, 0.007, Vector3.ZERO, "pouch")
+		enemy_block(torso, Vector3(0.063, 0.022, 0.038), Vector3(px, 0.162, -0.139), pouch, 0.010, 0.007, Vector3(-6.0, 0.0, 0.0), "pouch")
+	enemy_block(torso, Vector3(0.140, 0.070, 0.020), Vector3(0.0, 0.290, -0.150), pouch, 0.012, 0.007, Vector3(-4.0, 0.0, 0.0), "pouch")
+	# Back: zip-on hydration panel; left side radio pouch with whip antenna.
+	enemy_block(torso, Vector3(0.200, 0.230, 0.030), Vector3(0.0, 0.215, 0.150), pouch, 0.022, 0.010, Vector3.ZERO, "pouch")
+	enemy_block(torso, Vector3(0.042, 0.110, 0.060), Vector3(-0.186, 0.150, 0.040), pouch, 0.012, 0.008, Vector3.ZERO, "pouch")
+	enemy_cyl(torso, 0.0035, 0.30, Vector3(-0.192, 0.345, 0.058), hardware, 6, Vector3(-8.0, 0.0, -6.0))
+	# Battle belt with cobra buckle, hip pouches and a dump pouch.
+	var belt_parts: Dictionary = _HumanMesh.waist_belt(28, 0.150, 0.104)
+	enemy_mesh(torso, belt_parts.strap, belt, Vector3(0.0, -0.02, 0.0), Vector3.ZERO, "belt")
+	enemy_block(torso, Vector3(0.050, 0.034, 0.016), Vector3(0.0, -0.02, -0.120), hardware, 0.006, 0.004)
+	enemy_block(torso, Vector3(0.040, 0.070, 0.050), Vector3(-0.170, -0.050, -0.040), pouch, 0.010, 0.007, Vector3(0.0, 20.0, 0.0), "pouch")
+	enemy_block(torso, Vector3(0.090, 0.085, 0.055), Vector3(0.115, -0.070, 0.115), pouch, 0.020, 0.012, Vector3(0.0, -30.0, 0.0), "pouch")
 
-	# Articulated Arms + Contoured Shoulder Pauldrons
-	var l_arm_d := _build_arm(torso, "LeftArm", "LeftForearm", Vector3(-0.195, 0.375, 0.0), false, cloth, boot, false)
-	var r_arm_d := _build_arm(torso, "RightArm", "RightForearm", Vector3(0.195, 0.375, 0.0), true, cloth, boot, false)
-	_mesh_inst(l_arm_d.arm, _HumanMesh.enemy_pauldron(-1.0, 24), _TexGen.armor(plate, 0.76, 0.36))
-	_mesh_inst(r_arm_d.arm, _HumanMesh.enemy_pauldron(1.0, 24), _TexGen.armor(plate, 0.76, 0.36))
+	# Arms.
+	var l_arm_d := _build_enemy_arm(torso, "LeftArm", "LeftForearm", Vector3(-0.195, 0.375, 0.0), false, pal)
+	var r_arm_d := _build_enemy_arm(torso, "RightArm", "RightForearm", Vector3(0.195, 0.375, 0.0), true, pal)
 
-	# Head directly under Visual (`Visual/Head`) with Sculpted Human Jaw/Chin/Neck + Ballistic Helmet + Curved Visor
+	# Head directly under Visual (`Visual/Head`): face, high-cut helmet with rails,
+	# NVG shroud and battery pack, ballistic goggles.
 	var head := Node3D.new()
 	head.name = "Head"
 	head.position = Vector3(0.0, 1.60, -0.015)
 	visual.add_child(head)
 	_mesh_inst(head, _HumanMesh.head_and_neck(32), _TexGen.human_face(skin_col))
-	_mesh_inst(head, _HumanMesh.tactical_helmet(32), _TexGen.armor(HELMET, 0.76, 0.38))
-	_mesh_inst(head, _HumanMesh.rounded_pouch(Vector3(0.050, 0.044, 0.026), 24), _TexGen.gunmetal(BRASS, 0.75, 0.50), Vector3(0.0, 0.088, -0.118))
+	# Everything helmet-mounted lives under `Head/Helmet` so a kind can swap it out.
+	var helm := Node3D.new()
+	helm.name = "Helmet"
+	head.add_child(helm)
+	var helmet := enemy_kit_material("helmet", pal.helmet)
+	enemy_mesh(helm, _HumanMesh.enemy_helmet(36), helmet, Vector3.ZERO, Vector3.ZERO, "helmet")
+	for sd in [-1.0, 1.0]:
+		var s := float(sd)
+		enemy_block(helm, Vector3(0.009, 0.020, 0.070), Vector3(s * 0.112, 0.068, 0.006), helmet, 0.004, 0.003, Vector3(0.0, 0.0, s * -14.0), "helmet")
+	enemy_block(helm, Vector3(0.046, 0.030, 0.014), Vector3(0.0, 0.130, -0.094), hardware, 0.008, 0.005, Vector3(45.0, 0.0, 0.0))
+	enemy_block(helm, Vector3(0.064, 0.036, 0.022), Vector3(0.0, 0.074, 0.136), pouch, 0.010, 0.006, Vector3(-22.0, 0.0, 0.0), "pouch")
 
-	# Dedicated per-enemy StandardMaterial3D for visor telegraphing/time-stop colors
-	var visor_mat := _TexGen.armor(VISOR, 0.74, 0.45).duplicate() as StandardMaterial3D
-	_mesh_inst(head, _HumanMesh.curved_visor(24), visor_mat)
+	# Dedicated per-enemy lens material for visor telegraphing / time-stop colours.
+	var visor_mat := _EnemyTex.lens(VISOR)
+	var goggles: Dictionary = _HumanMesh.enemy_goggles(20)
+	enemy_mesh(head, goggles.frame, _EnemyTex.rubber(Color(0.07, 0.07, 0.07)), Vector3.ZERO, Vector3.ZERO, "", false)
+	enemy_mesh(head, goggles.lens, visor_mat, Vector3.ZERO, Vector3.ZERO, "", false)
+	enemy_mesh(head, _HumanMesh.arc_plate("goggle_strap", 0.655, 1.345, [[0.0, 0.044, 0.091, 0.106, 0.004], [1.0, 0.028, 0.091, 0.106, 0.004]], 0.004, 24, true), _EnemyTex.rubber(Color(0.07, 0.07, 0.07)), Vector3.ZERO, Vector3.ZERO, "", false)
 
 	# Enemy carbine directly under Visual (`Visual/Gun`)
 	var rifle := carbine(visual)

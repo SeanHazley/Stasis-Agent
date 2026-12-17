@@ -23,7 +23,6 @@ const FREEZE_AT := 1.55
 var player: Node = null
 var match_node: Node = null
 
-var active_tab := 0
 var page := "root" # root, deploy, story, tutorial, records, controls
 var menu_stage := "intro" # "intro" -> "press_any" -> "to_menu" -> "main"
 var root_index := 0
@@ -43,7 +42,6 @@ var _story_index := 0
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
-	active_tab = 0
 	menu_stage = "main" if _RunConfig.intro_completed else "intro"
 	refresh_save_summary()
 
@@ -52,7 +50,6 @@ func set_active(on: bool) -> void:
 	visible = on
 	mouse_filter = Control.MOUSE_FILTER_STOP if on else Control.MOUSE_FILTER_IGNORE
 	if on:
-		active_tab = 0
 		page = "root"
 		root_index = 0
 		_page_t = 1.0
@@ -132,9 +129,24 @@ func confirm_press_any() -> void:
 		queue_redraw()
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_VISIBILITY_CHANGED and is_inside_tree():
+		_sync_world_render()
+
+
+## The title and menu backdrops are opaque, so the 3D world behind them is never seen:
+## stop rendering it while a menu is up (thousands of draw calls saved).
+func _sync_world_render() -> void:
+	var vp := get_viewport()
+	if vp:
+		vp.disable_3d = is_visible_in_tree()
+
+
 func _process(delta: float) -> void:
 	if not visible:
 		return
+	if not get_viewport().disable_3d:
+		_sync_world_render()
 	if player == null:
 		player = get_tree().get_first_node_in_group("player")
 	if match_node == null:
@@ -159,7 +171,7 @@ func _root_items() -> Array[Dictionary]:
 		cont_sub = _load_notice_msg
 	return [
 		{"id": "new", "label": "NEW RUN", "sub": "Clear all 10 waves in a theatre to earn rewards", "enabled": true},
-		{"id": "story", "label": "STORY MODE", "sub": "Three missions · Penthouse Job · Ashen Citadel · Meridian Skyline", "enabled": true},
+		{"id": "story", "label": "STORY MODE", "sub": "Three missions · Penthouse · Ashen Citadel · Meridian Skyline", "enabled": true},
 		{"id": "continue", "label": "CONTINUE", "sub": cont_sub, "enabled": has_save},
 		{"id": "tutorial", "label": "TUTORIAL", "sub": "Six guided drills in the training bay", "enabled": true},
 		{"id": "records", "label": "RECORDS", "sub": "Best waves and scores per theatre", "enabled": true},
@@ -174,7 +186,6 @@ func _activate_root(id: String) -> void:
 			if _RunConfig.selected_env == "tutorial":
 				_select_env("dockyard")
 			_go_page("deploy")
-			active_tab = 0
 		"story":
 			_go_page("story")
 		"continue":
@@ -728,19 +739,12 @@ func _draw_records_page(px: float, w: float, h: float, a: float) -> void:
 
 func _draw_controls_page(px: float, w: float, h: float, a: float) -> void:
 	_page_header(px, a, "05", "CONTROLS & SETTINGS", "LIVE SETTINGS ARE SAVED AUTOMATICALLY")
-	var rows := [
-		["WASD", "MOVE"], ["SHIFT", "SPRINT"], ["LMB", "FIRE"], ["RMB", "AIM DOWN SIGHTS"],
-		["R", "RELOAD MAGAZINE"], ["MMB", "SWAP SHOULDER (LEFT / RIGHT)"],
-		["SPACE", "TIME LEAP  —  STOP TIME, THEN DIVE"], ["X", "DEAD-EYE FOCUS (HOLD)"],
-		["ALT", "MARK TARGET"], ["CTRL", "EXECUTE MARKED TARGETS"], ["E", "MELEE STRIKE  ·  SWAP FOR A DROPPED GUN"],
-		["Q", "TAKE / LEAVE COVER"], ["C", "CROUCH"], ["1–2 / WHEEL", "SWITCH GUN SLOT"],
-		["TAB / B", "ARMORY"], ["ESC", "PAUSE"], ["F5", "SAVE RUN"],
-	]
+	var rows: Array = K.CONTROL_ROWS
 	var y := 156.0
 	for r in rows:
 		var kw := K.keycap(self, Vector2(px, y), str(r[0]), 9, K.alpha(K.BONE, a))
 		K.text(self, K.tracked(), Vector2(px + maxf(kw, 92.0) + 14.0, y), str(r[1]), 10, K.alpha(K.DIM, a))
-		y += 21.0
+		y += 19.0
 	var s := _SaveManager.get_settings()
 	var sy := y + 22.0
 	K.section(self, Vector2(px, sy), 380.0, "", "PREFERENCES")
@@ -927,6 +931,25 @@ func _draw_title_card(w: float, h: float, _accent: Color, vis_alpha: float) -> v
 		draw_string(K.mono(), Vector2(40.0, bot_y), BUILD_TAG, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, K.alpha(K.FAINT, pa))
 
 
+static var _glow_tex: GradientTexture2D = null
+
+
+static func _glow_texture() -> GradientTexture2D:
+	if _glow_tex == null:
+		var g := Gradient.new()
+		var col := Color(0.10, 0.26, 0.48)
+		g.offsets = PackedFloat32Array([0.0, 0.105, 1.0])
+		g.colors = PackedColorArray([Color(col, 0.27), Color(col, 0.27), Color(col, 0.0)])
+		_glow_tex = GradientTexture2D.new()
+		_glow_tex.gradient = g
+		_glow_tex.fill = GradientTexture2D.FILL_RADIAL
+		_glow_tex.fill_from = Vector2(0.5, 0.5)
+		_glow_tex.fill_to = Vector2(1.0, 0.5)
+		_glow_tex.width = 256
+		_glow_tex.height = 256
+	return _glow_tex
+
+
 ## Opaque deep-blue field: vertical gradient, a cold glow pooled behind the dial,
 ## darkened edges. Covers the 3D scene entirely.
 func _draw_title_backdrop(w: float, h: float, a: float, reveal: float, glow_at: Vector2 = Vector2(-1.0, -1.0)) -> void:
@@ -934,10 +957,10 @@ func _draw_title_backdrop(w: float, h: float, a: float, reveal: float, glow_at: 
 	var bottom := Color(0.006, 0.012, 0.030)
 	K.v_gradient(self, Rect2(0.0, 0.0, w, h), K.alpha(top, a), K.alpha(bottom, a), 24)
 	var c := glow_at if glow_at.x >= 0.0 else Vector2(w * 0.5, h * 0.48)
-	var glow := Color(0.10, 0.26, 0.48)
-	for i in 40:
-		var f := float(i) / 39.0
-		draw_circle(c, lerpf(h * 0.95, h * 0.10, f), K.alpha(glow, 0.0078 * a * reveal))
+	# Cold glow pooled behind the dial: one radial gradient quad (it used to be 40 stacked
+	# near-full-screen translucent circles, which cost several ms of GPU fill every frame).
+	var gr := h * 0.95
+	draw_texture_rect(_glow_texture(), Rect2(c - Vector2(gr, gr), Vector2(gr, gr) * 2.0), false, Color(1.0, 1.0, 1.0, a * reveal))
 	# Vignette on the left/right edges.
 	K.h_gradient(self, Rect2(0.0, 0.0, w * 0.22, h), K.alpha(Color(0.0, 0.0, 0.01), 0.55 * a), K.alpha(Color(0.0, 0.0, 0.01), 0.0), 12)
 	K.h_gradient(self, Rect2(w * 0.78, 0.0, w * 0.22, h), K.alpha(Color(0.0, 0.0, 0.01), 0.0), K.alpha(Color(0.0, 0.0, 0.01), 0.55 * a), 12)
@@ -1002,48 +1025,80 @@ func _draw_centered_wordmark(c: Vector2, scale_f: float, a: float, settle: float
 	K.diamond(self, Vector2(c.x - lw * 0.5 + 2.0, ry), 3.4 * scale_f, K.alpha(K.CHRONO, 0.92 * a))
 
 
-## Rounds drifting through the field in extreme slow motion. Each one fades in on one
-## side of the dial, creeps a little way along its path, fades out, and reappears
-## somewhere new on its next cycle.
+## Rounds suspended in stasis, scattered across the whole field at different depths.
+## Each one materialises out of a time-ripple, drifts a short way while it decelerates,
+## lingers, then dissolves and reappears somewhere new. Cycles are staggered so there is
+## always a slow, overlapping procession: some blooming in, some at rest, some fading.
 func _draw_slow_bullets(w: float, h: float, c: Vector2, r: float, a: float, min_x: float = 0.0) -> void:
-	for j in 7:
-		var period := 11.0 + float(j % 3) * 2.5
-		var clock := _clock_t + float(j) * period / 7.0 * 2.3
+	var count := 9 if min_x > 0.0 else 15
+	# One shared, gently wandering flow so the field reads as a single frozen moment.
+	var flow := Vector2.from_angle(-0.32 + sin(_clock_t * 0.021) * 0.25)
+	var items: Array = []
+	for j in count:
+		var period := 13.0 + float(j % 4) * 2.7
+		var clock := _clock_t + float(j) * period * 0.618034 * 1.7
 		var cycle := int(floor(clock / period))
 		var u := clock / period - float(cycle)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 90001 + j * 7919 + cycle * 104729
-		var left := (j + cycle) % 2 == 0
-		var start := Vector2(
-			rng.randf_range(w * 0.04, w * 0.27) if left else rng.randf_range(w * 0.73, w * 0.96),
-			rng.randf_range(h * 0.14, h * 0.86))
-		if min_x > 0.0:
-			# Menu layout: stay in the open space right of the list.
-			start = Vector2(rng.randf_range(min_x, w * 0.97), rng.randf_range(h * 0.10, h * 0.90))
-		# Aim roughly at the dial, with some miss so they don't all converge.
-		var aim := c + Vector2(rng.randf_range(-r * 0.9, r * 0.9), rng.randf_range(-r * 0.9, r * 0.9))
-		var dir := (aim - start).normalized()
-		var sc := rng.randf_range(0.55, 1.25)
-		var travel := rng.randf_range(26.0, 60.0) * sc
-		var p := start + dir * travel * u
-		# Keep them clear of the logo inside the ring.
+		var depth := rng.randf() # 0 = far, 1 = near
+		var start := Vector2.ZERO
+		var ok := false
+		for attempt in 8:
+			if min_x > 0.0:
+				start = Vector2(rng.randf_range(min_x, w * 0.97), rng.randf_range(h * 0.08, h * 0.92))
+			else:
+				start = Vector2(rng.randf_range(w * 0.03, w * 0.97), rng.randf_range(h * 0.07, h * 0.93))
+			# Keep the dial / wordmark clear.
+			if start.distance_to(c) > r * 1.25:
+				ok = true
+				break
+		if not ok:
+			continue
+		var dir := flow.rotated(rng.randf_range(-0.55, 0.55))
+		if rng.randf() < 0.5:
+			dir = -dir
+		var sc := lerpf(0.42, 1.30, depth)
+		# Near rounds drift further (parallax); motion eases out as the round settles.
+		var travel := lerpf(18.0, 70.0, depth) * rng.randf_range(0.8, 1.2)
+		var ease_u := 1.0 - pow(1.0 - u, 2.2)
+		var p := start + dir * travel * ease_u
 		if p.distance_to(c) < r * 0.95:
 			continue
-		var fade := clampf(u / 0.28, 0.0, 1.0) * clampf((1.0 - u) / 0.3, 0.0, 1.0)
-		fade = fade * fade * (3.0 - 2.0 * fade)
-		_draw_frozen_bullet(p, sc, p + dir * 1000.0, a * fade)
+		# Long, soft fade in and out with a held middle.
+		var fin := clampf(u / 0.32, 0.0, 1.0)
+		var fout := clampf((1.0 - u) / 0.34, 0.0, 1.0)
+		fin = fin * fin * (3.0 - 2.0 * fin)
+		fout = fout * fout * (3.0 - 2.0 * fout)
+		var fade := fin * fout * lerpf(0.45, 1.0, depth)
+		if fade <= 0.004:
+			continue
+		items.append([depth, p, sc, dir, a * fade, fin, fout])
+	# Far rounds first so near ones layer over them.
+	items.sort_custom(func(x, y): return float(x[0]) < float(y[0]))
+	for it in items:
+		var p2: Vector2 = it[1]
+		var dir2: Vector2 = it[3]
+		_draw_frozen_bullet(p2, float(it[2]), p2 + dir2 * 1000.0, float(it[4]), float(it[5]), float(it[6]))
 
 
-func _draw_frozen_bullet(p: Vector2, s: float, target: Vector2, a: float) -> void:
+## emerge: 0..1 as the round materialises (trail grows, a ripple blooms outward);
+## settle: 1..0 as it dissolves (trail recedes first).
+func _draw_frozen_bullet(p: Vector2, s: float, target: Vector2, a: float, emerge: float = 1.0, settle: float = 1.0) -> void:
 	var dir := (target - p).normalized()
 	var ang := dir.angle()
-	# Vapour trail behind it, fading back along the path.
-	for i in 12:
-		var f0 := float(i) / 12.0
-		var f1 := float(i + 1) / 12.0
-		var p0 := p - dir * (8.0 + f0 * 170.0) * s
-		var p1 := p - dir * (8.0 + f1 * 170.0) * s
-		draw_line(p0, p1, K.alpha(K.BONE, 0.30 * (1.0 - f0) * a), maxf(1.0, 2.2 * s * (1.0 - f0)), true)
+	# Vapour trail behind it, fading back along the path; it unspools as the round emerges.
+	var trail := 170.0 * lerpf(0.25, 1.0, emerge) * lerpf(0.55, 1.0, settle)
+	for i in 14:
+		var f0 := float(i) / 14.0
+		var f1 := float(i + 1) / 14.0
+		var p0 := p - dir * (8.0 + f0 * trail) * s
+		var p1 := p - dir * (8.0 + f1 * trail) * s
+		draw_line(p0, p1, K.alpha(K.BONE, 0.30 * (1.0 - f0) * (1.0 - f0 * 0.3) * a), maxf(1.0, 2.2 * s * (1.0 - f0)), true)
+	# Materialise bloom: a single ring that expands and thins as the round arrives.
+	if emerge < 0.999:
+		var bloom := 1.0 - emerge
+		draw_arc(p, (10.0 + 46.0 * emerge) * s, 0.0, TAU, 56, K.alpha(K.CHRONO, 0.55 * bloom * minf(a * 3.0, 1.0)), maxf(1.0, 2.4 * bloom * s), true)
 	# Ripple rings (drawn squashed, facing the flight direction).
 	draw_set_transform(p, ang, Vector2(0.38, 1.0))
 	for k in 3:
@@ -1056,4 +1111,7 @@ func _draw_frozen_bullet(p: Vector2, s: float, target: Vector2, a: float) -> voi
 	draw_rect(Rect2(-bl * 0.5, -bw * 0.5, bl * 0.7, bw), K.alpha(K.BRASS, a))
 	draw_circle(Vector2(bl * 0.2, 0.0), bw * 0.5, K.alpha(Color(0.80, 0.48, 0.30), a))
 	draw_line(Vector2(-bl * 0.5, -bw * 0.5), Vector2(bl * 0.2, -bw * 0.5), K.alpha(K.BONE, 0.6 * a), 1.0)
+	# A slow glint travelling along the case while it rests.
+	var g := 0.5 + 0.5 * sin(_clock_t * 0.9 + p.x * 0.013 + p.y * 0.007)
+	draw_line(Vector2(lerpf(-bl * 0.45, bl * 0.1, g), -bw * 0.35), Vector2(lerpf(-bl * 0.45, bl * 0.1, g) + bl * 0.12, -bw * 0.35), K.alpha(Color(1.0, 0.96, 0.84), 0.75 * a * settle * emerge), maxf(1.0, 1.3 * s), true)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)

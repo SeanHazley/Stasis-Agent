@@ -4,6 +4,7 @@ extends CharacterBody3D
 const _Grenade := preload("res://scripts/grenade.gd")
 const Blood := preload("res://scripts/blood.gd")
 const _AmmoPickup := preload("res://scripts/ammo_pickup.gd")
+const EnemyTexRef := preload("res://scripts/enemy_tex.gd")
 
 signal died(enemy: Enemy)
 
@@ -28,6 +29,9 @@ var _post_look := Vector3.ZERO
 var _patrol_pts: Array[Vector3] = []
 var _patrol_i := 0
 var _suspicion := 0.0
+## Seconds left turning toward a heard footstep, and where it came from.
+var _heard_t := 0.0
+var _heard_pos := Vector3.ZERO
 var _alert_delay := -1.0
 var _spot_pause := 0.0
 var _melee_knock := Vector3.ZERO
@@ -110,6 +114,16 @@ var _evade_t := 0.0
 var _evade_dir := Vector3.ZERO
 var _evade_cd := 2.0
 var _avoid_side := 1.0
+# Steering is the AI's most expensive step (a fan of wall rays); reuse a result briefly
+# while the wanted heading hasn't really changed.
+var _steer_cache_t := 0.0
+var _head_hit_area: Area3D = null
+var _match_cache: Node = null
+var _kit_merged := false
+var _body_shape: CollisionShape3D = null
+var _steer_cache_wish := Vector3.ZERO
+var _steer_cache_out := Vector3.ZERO
+var _steer_cache_probe := 0.0
 var _wall_follow_t := 0.0
 var _wall_follow_dir := Vector3.ZERO
 var _stuck_t := 0.0
@@ -192,6 +206,9 @@ func configure(wave: int, grenadier: bool = false, kind_id: String = "") -> void
 			_set_body_scale(1.42)
 			_apply_juggernaut_look()
 	if _visual:
+		if not _kit_merged:
+			_kit_merged = true
+			PropUtil.merge_enemy_meshes(_visual)
 		_apply_rim(_visual)
 
 
@@ -264,8 +281,10 @@ func telegraph_lock(on: bool) -> void:
 func take_body_hit(amount: float, from: Vector3 = Vector3.ZERO, hit_pos: Vector3 = Vector3.ZERO) -> void:
 	if dead:
 		return
-	_wake_from_hit()
 	health -= amount
+	# Only a guard who survives the hit raises the alarm; a clean kill is as loud as the gun.
+	if health > 0.0:
+		_wake_from_hit()
 	_visor_flash = 1.0
 	var src := from if from != Vector3.ZERO else (global_position - global_transform.basis.z * 4.0)
 	var wound := hit_pos if hit_pos != Vector3.ZERO else global_position + Vector3(0.0, 1.15 * body_scale, 0.0)
@@ -350,8 +369,8 @@ func take_body_hit(amount: float, from: Vector3 = Vector3.ZERO, hit_pos: Vector3
 func take_precision_hit(from: Vector3) -> void:
 	if dead:
 		return
-	_wake_from_hit()
 	if helmet_armored:
+		_wake_from_hit()
 		_strip_helmet(from)
 		return
 	health = 0.0
@@ -514,6 +533,7 @@ func _physics_process(delta: float) -> void:
 	_cover_search_cd = maxf(0.0, _cover_search_cd - delta)
 	_wall_follow_t = maxf(0.0, _wall_follow_t - delta)
 	_nav_repath_t = maxf(0.0, _nav_repath_t - delta)
+	_steer_cache_t -= delta
 	_flinch_push = _flinch_push.lerp(Vector3.ZERO, 1.0 - exp(-12.0 * delta))
 	_flinch_visual_kick = _flinch_visual_kick.lerp(Vector3.ZERO, 1.0 - exp(-11.0 * delta))
 	if _flinch <= 0.001:
@@ -1361,52 +1381,180 @@ func _cyl(r_top: float, r_bot: float, h: float, segs := 16) -> CylinderMesh:
 	return c
 
 
-## Breacher: red scarf and armbands, stubby pump shotgun, shell bandolier.
+## Recolours every piece of kit tagged with a `kit_role` (see PropUtil.build_enemy_body).
+func _recolor_kit(over: Dictionary) -> void:
+	if _visual == null:
+		return
+	for n in _visual.find_children("*", "MeshInstance3D", true, false):
+		var role := str(n.get_meta("kit_role", ""))
+		if role != "" and over.has(role):
+			(n as MeshInstance3D).material_override = PropUtil.enemy_kit_material(role, over[role])
+
+
+## Hides the standard helmet (and everything mounted on it).
+func _hide_std_helmet() -> void:
+	if _head_node:
+		var h := _head_node.get_node_or_null("Helmet") as Node3D
+		if h:
+			h.visible = false
+
+
+## Clears the carbine parts off the weapon node (keeps `Muzzle`) so a kind can
+## mount its own weapon; returns the muzzle marker to be repositioned.
+func _strip_weapon() -> Marker3D:
+	if _rifle == null:
+		return null
+	_rifle.scale = Vector3.ONE
+	var m: Marker3D = null
+	for c in _rifle.get_children():
+		if c.name == "Muzzle":
+			m = c as Marker3D
+		else:
+			_rifle.remove_child(c)
+			c.queue_free()
+	return m
+
+
+## Shell / round laid across a bandolier: cylinder whose axis follows `axis`.
+func _round_on(parent: Node3D, pos: Vector3, axis: Vector3, out: Vector3, r: float, l: float, mat: Material) -> MeshInstance3D:
+	var y := axis.normalized()
+	var z := (out - y * out.dot(y)).normalized()
+	var x := y.cross(z).normalized()
+	var mi := PropUtil.enemy_cyl(parent, r, l, pos, mat, 10, Vector3.ZERO)
+	mi.basis = Basis(x, y, z)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+## Frag grenade (M67-style spheroid with spoon and fuze) at `pos`.
+func _frag(parent: Node3D, pos: Vector3, scale_f: float = 1.0) -> Node3D:
+	var g := Node3D.new()
+	g.position = pos
+	g.scale = Vector3.ONE * scale_f
+	parent.add_child(g)
+	var body := SphereMesh.new()
+	body.radius = 0.026
+	body.height = 0.060
+	body.radial_segments = 16
+	body.rings = 10
+	var olive := EnemyTexRef.shell(Color(0.24, 0.27, 0.19), 0.7)
+	var metal := EnemyTexRef.steel(Color(0.30, 0.30, 0.28), 0.55, 0.6)
+	PropUtil.enemy_mesh(g, body, olive, Vector3.ZERO, Vector3.ZERO, "", false)
+	PropUtil.enemy_cyl(g, 0.009, 0.018, Vector3(0.0, 0.036, 0.0), metal, 10, Vector3.ZERO)
+	PropUtil.enemy_block(g, Vector3(0.010, 0.052, 0.006), Vector3(0.0, 0.016, -0.026), metal, 0.003, 0.002, Vector3(-8.0, 0.0, 0.0))
+	return g
+
+
+## Breacher: dark brown urban kit, red shemagh, armbands and helmet tape,
+## pump shotgun with side-saddle, diagonal shell bandolier.
 func _apply_breacher_look() -> void:
 	if _torso == null:
 		return
-	var red := PropUtil.finish(Color(0.58, 0.10, 0.08), 0.86, 0.0)
-	var wood := PropUtil.finish(Color(0.34, 0.20, 0.11), 0.80, 0.0)
-	var brass := PropUtil.finish(PropUtil.BRASS, 0.75, 0.5)
+	_recolor_kit({
+		"shirt": Color(0.27, 0.22, 0.18), "pants": Color(0.24, 0.21, 0.18),
+		"carrier": Color(0.15, 0.14, 0.13), "pouch": Color(0.17, 0.15, 0.14),
+		"helmet": Color(0.17, 0.16, 0.15), "belt": Color(0.12, 0.11, 0.10),
+		"boots": Color(0.10, 0.09, 0.09),
+	})
+	var red := EnemyTexRef.cloth(Color(0.42, 0.08, 0.06))
+	var brass := EnemyTexRef.steel(Color(0.55, 0.45, 0.25), 0.5, 0.75)
+	var black := EnemyTexRef.shell(Color(0.10, 0.10, 0.10), 0.65, 0.3)
+	var poly := EnemyTexRef.shell(Color(0.12, 0.115, 0.11), 0.8)
+	# Loosely wound shemagh over the mock collar.
+	PropUtil.enemy_mesh(_torso, HumanMesh.enemy_gaiter(1.22), red)
 	if _head_node:
-		_gear(_head_node, _box(Vector3(0.155, 0.065, 0.07)), Vector3(0.0, -0.045, -0.088), red)
-		_gear(_head_node, _box(Vector3(0.05, 0.10, 0.02)), Vector3(0.05, -0.10, 0.06), red, Vector3(20.0, 0.0, 10.0))
-		# Red band round the helmet: reads at range.
-		_gear(_head_node, _cyl(0.142, 0.142, 0.04, 24), Vector3(0.0, 0.075, 0.005), red)
+		var helm := _head_node.get_node_or_null("Helmet") as Node3D
+		if helm:
+			# Red gaffer-tape band round the helmet: reads at range.
+			PropUtil.enemy_mesh(helm, HumanMesh.arc_plate("breacher_tape", 0.0, 1.0, [[0.0, 0.105, 0.0991, 0.1126, 0.006], [1.0, 0.083, 0.109, 0.1238, 0.006]], 0.006, 32, true), red)
 	for arm in [_left_arm, _right_arm]:
 		if arm:
-			_gear(arm, _cyl(0.062, 0.062, 0.07), Vector3(0.0, -0.10, 0.0), red)
-	# Diagonal red sash, front and back.
-	_gear(_torso, _box(Vector3(0.075, 0.56, 0.014)), Vector3(0.0, 0.16, -0.162), red, Vector3(0.0, 0.0, 34.0))
-	_gear(_torso, _box(Vector3(0.075, 0.56, 0.014)), Vector3(0.0, 0.16, 0.150), red, Vector3(0.0, 0.0, -34.0))
-	for i in 6:
-		_gear(_torso, _cyl(0.011, 0.011, 0.05, 10), Vector3(-0.10 + float(i) * 0.04, 0.27, -0.142), red if i % 2 == 0 else brass, Vector3(0.0, 0.0, -18.0))
+			PropUtil.enemy_mesh(arm, HumanMesh.arc_plate("armband", 0.0, 1.0, [[0.0, -0.070, 0.0625, 0.0685, -0.001], [1.0, -0.118, 0.0600, 0.0660, -0.002]], 0.008, 20, true), red)
+	# Diagonal shell bandolier, left shoulder to right hip.
+	var path: Array = [
+		Vector3(-0.112, 0.420, -0.110), Vector3(-0.080, 0.360, -0.166), Vector3(-0.010, 0.270, -0.176),
+		Vector3(0.060, 0.170, -0.176), Vector3(0.125, 0.070, -0.160), Vector3(0.165, -0.005, -0.110),
+	]
+	var side := Vector3(1.0, 1.0, 0.0).normalized()
+	PropUtil.enemy_mesh(_torso, HumanMesh.sweep_band("bandolier", path, side, 0.024, 0.006), EnemyTexRef.rubber(Color(0.17, 0.12, 0.09)), Vector3.ZERO, Vector3.ZERO, "", true)
+	var shell_red := EnemyTexRef.shell(Color(0.55, 0.10, 0.08), 0.7)
+	for i in 8:
+		var t := 0.12 + float(i) * 0.1
+		var fi := t * float(path.size() - 1)
+		var a := int(floor(fi))
+		var p: Vector3 = (path[a] as Vector3).lerp(path[mini(a + 1, path.size() - 1)], fi - float(a))
+		var tan_v: Vector3 = (path[mini(a + 1, path.size() - 1)] as Vector3) - (path[a] as Vector3)
+		var ax := (side - tan_v.normalized() * side.dot(tan_v.normalized())).normalized()
+		var out := Vector3(0.0, 0.0, -1.0)
+		_round_on(_torso, p + Vector3(0.0, 0.0, -0.011), ax, out, 0.0095, 0.040, shell_red)
+		_round_on(_torso, p + Vector3(0.0, 0.0, -0.011) - ax * 0.024, ax, out, 0.0098, 0.010, brass)
+	# Pump shotgun.
+	var muzzle := _strip_weapon()
 	if _rifle:
-		_rifle.scale = Vector3(1.3, 1.3, 0.74)
-		_gear(_rifle, _box(Vector3(0.05, 0.045, 0.13)), Vector3(0.0, -0.025, -0.25), wood)
-		_gear(_rifle, _cyl(0.016, 0.016, 0.24, 12), Vector3(0.0, -0.002, -0.27), PropUtil.finish(Color(0.16, 0.16, 0.17), 0.75, 0.6), Vector3(90.0, 0.0, 0.0))
+		PropUtil.enemy_block(_rifle, Vector3(0.036, 0.056, 0.17), Vector3(0.0, 0.012, 0.0), black, 0.008, 0.005)
+		PropUtil.enemy_cyl(_rifle, 0.0115, 0.36, Vector3(0.0, 0.030, -0.26), black, 14)
+		PropUtil.enemy_cyl(_rifle, 0.0105, 0.27, Vector3(0.0, 0.004, -0.215), black, 14)
+		PropUtil.enemy_block(_rifle, Vector3(0.040, 0.036, 0.11), Vector3(0.0, 0.004, -0.150), poly, 0.014, 0.006)
+		for k in 4:
+			PropUtil.enemy_block(_rifle, Vector3(0.042, 0.038, 0.006), Vector3(0.0, 0.004, -0.115 - float(k) * 0.024), poly, 0.014, 0.002)
+		PropUtil.enemy_block(_rifle, Vector3(0.026, 0.085, 0.034), Vector3(0.0, -0.058, 0.060), poly, 0.010, 0.006, Vector3(20.0, 0.0, 0.0))
+		PropUtil.enemy_block(_rifle, Vector3(0.010, 0.006, 0.050), Vector3(0.0, -0.022, 0.020), black, 0.002, 0.002)
+		PropUtil.enemy_block(_rifle, Vector3(0.034, 0.066, 0.16), Vector3(0.0, -0.012, 0.165), poly, 0.014, 0.008)
+		PropUtil.enemy_block(_rifle, Vector3(0.036, 0.074, 0.014), Vector3(0.0, -0.016, 0.250), EnemyTexRef.rubber(Color(0.08, 0.08, 0.08)), 0.010, 0.004)
+		# Side-saddle shell carrier.
+		PropUtil.enemy_block(_rifle, Vector3(0.006, 0.030, 0.090), Vector3(-0.021, 0.010, -0.005), poly, 0.003, 0.002)
+		for k in 4:
+			_round_on(_rifle, Vector3(-0.030, 0.010, 0.030 - float(k) * 0.022), Vector3.UP, Vector3.LEFT, 0.0095, 0.034, shell_red)
+		PropUtil.enemy_cyl(_rifle, 0.0125, 0.010, Vector3(0.0, 0.030, -0.44), black, 14)
+		if muzzle:
+			muzzle.position = Vector3(0.0, 0.030, -0.455)
 
 
-## Marksman: boonie hat, long scoped rifle, bright teal targeting laser.
+## Marksman: woodland kit, boonie hat, ghillie shawl, suppressed scoped DMR
+## with folded bipod, bright teal targeting laser.
 func _apply_marksman_look() -> void:
 	if _torso == null:
 		return
-	var drab := PropUtil.finish(Color(0.30, 0.34, 0.22), 0.88, 0.0)
-	var moss := PropUtil.finish(Color(0.24, 0.29, 0.18), 0.90, 0.0)
-	var steel := PropUtil.finish(Color(0.12, 0.13, 0.14), 0.74, 0.6)
+	_recolor_kit({
+		"shirt": Color(0.29, 0.30, 0.22), "pants": Color(0.27, 0.28, 0.21),
+		"carrier": Color(0.24, 0.25, 0.18), "pouch": Color(0.23, 0.24, 0.17),
+		"belt": Color(0.16, 0.16, 0.13),
+	})
+	var drab := EnemyTexRef.camo(Color(0.33, 0.33, 0.24))
+	var moss := EnemyTexRef.camo_sheet(Color(0.27, 0.29, 0.19))
+	var black := EnemyTexRef.shell(Color(0.10, 0.10, 0.10), 0.62, 0.35)
+	var poly := EnemyTexRef.shell(Color(0.25, 0.26, 0.20), 0.82)
 	if _head_node:
-		_gear(_head_node, _cyl(0.215, 0.215, 0.012, 28), Vector3(0.0, 0.105, 0.0), drab)
-		_gear(_head_node, _cyl(0.105, 0.12, 0.075, 20), Vector3(0.0, 0.145, 0.0), drab)
-	_gear(_torso, _box(Vector3(0.38, 0.20, 0.07)), Vector3(0.0, 0.30, 0.13), moss, Vector3(-12.0, 0.0, 0.0))
-	# Ragged shawl over the shoulders, front flaps hanging.
-	_gear(_torso, _box(Vector3(0.50, 0.07, 0.26)), Vector3(0.0, 0.39, 0.0), moss)
-	_gear(_torso, _box(Vector3(0.13, 0.20, 0.02)), Vector3(-0.13, 0.26, -0.16), moss, Vector3(-8.0, 0.0, 6.0))
-	_gear(_torso, _box(Vector3(0.13, 0.17, 0.02)), Vector3(0.13, 0.27, -0.16), moss, Vector3(-8.0, 0.0, -6.0))
+		_hide_std_helmet()
+		var hat: Dictionary = HumanMesh.boonie_hat(28)
+		PropUtil.enemy_mesh(_head_node, hat.crown, drab)
+		PropUtil.enemy_mesh(_head_node, hat.brim, EnemyTexRef.camo_sheet(Color(0.33, 0.33, 0.24)))
+	PropUtil.enemy_mesh(_torso, HumanMesh.ghillie_shawl(48), moss)
+	var muzzle := _strip_weapon()
 	if _rifle:
-		_rifle.scale = Vector3(1.0, 1.0, 1.45)
-		_gear(_rifle, _cyl(0.021, 0.021, 0.17, 14), Vector3(0.0, 0.078, -0.06), steel, Vector3(90.0, 0.0, 0.0))
-		_gear(_rifle, _cyl(0.028, 0.028, 0.02, 14), Vector3(0.0, 0.078, -0.15), steel, Vector3(90.0, 0.0, 0.0))
-		_gear(_rifle, _box(Vector3(0.012, 0.05, 0.012)), Vector3(0.0, 0.045, -0.06), steel)
+		PropUtil.enemy_block(_rifle, Vector3(0.034, 0.046, 0.22), Vector3(0.0, 0.020, 0.0), black, 0.008, 0.005)
+		PropUtil.enemy_block(_rifle, Vector3(0.044, 0.046, 0.25), Vector3(0.0, 0.012, -0.215), poly, 0.014, 0.008)
+		PropUtil.enemy_block(_rifle, Vector3(0.026, 0.050, 0.060), Vector3(0.0, -0.032, -0.030), black, 0.006, 0.004)
+		PropUtil.enemy_block(_rifle, Vector3(0.026, 0.085, 0.034), Vector3(0.0, -0.058, 0.060), poly, 0.010, 0.006, Vector3(22.0, 0.0, 0.0))
+		PropUtil.enemy_block(_rifle, Vector3(0.038, 0.072, 0.24), Vector3(0.0, -0.010, 0.210), poly, 0.016, 0.010)
+		PropUtil.enemy_block(_rifle, Vector3(0.030, 0.020, 0.10), Vector3(0.0, 0.034, 0.200), poly, 0.008, 0.006)
+		PropUtil.enemy_block(_rifle, Vector3(0.038, 0.080, 0.014), Vector3(0.0, -0.012, 0.335), EnemyTexRef.rubber(Color(0.08, 0.08, 0.08)), 0.010, 0.004)
+		PropUtil.enemy_cyl(_rifle, 0.0095, 0.28, Vector3(0.0, 0.022, -0.47), black, 14)
+		PropUtil.enemy_cyl(_rifle, 0.018, 0.15, Vector3(0.0, 0.022, -0.66), black, 18)
+		# Scope: rings, tube, bells, turrets, lens.
+		PropUtil.enemy_block(_rifle, Vector3(0.026, 0.030, 0.014), Vector3(0.0, 0.054, -0.075), black, 0.006, 0.003)
+		PropUtil.enemy_block(_rifle, Vector3(0.026, 0.030, 0.014), Vector3(0.0, 0.054, 0.050), black, 0.006, 0.003)
+		PropUtil.enemy_cyl(_rifle, 0.0135, 0.25, Vector3(0.0, 0.076, -0.02), black, 18)
+		PropUtil.enemy_cyl(_rifle, 0.022, 0.065, Vector3(0.0, 0.076, -0.165), black, 20)
+		PropUtil.enemy_cyl(_rifle, 0.019, 0.05, Vector3(0.0, 0.076, 0.115), black, 20)
+		PropUtil.enemy_cyl(_rifle, 0.0085, 0.024, Vector3(0.0, 0.098, -0.02), black, 12, Vector3.ZERO)
+		PropUtil.enemy_cyl(_rifle, 0.0085, 0.024, Vector3(0.022, 0.076, -0.02), black, 12, Vector3(0.0, 0.0, 90.0))
+		PropUtil.enemy_cyl(_rifle, 0.0195, 0.003, Vector3(0.0, 0.076, -0.199), EnemyTexRef.lens(Color(0.10, 0.30, 0.28)), 20)
+		# Folded bipod legs.
+		for sx in [-0.012, 0.012]:
+			PropUtil.enemy_cyl(_rifle, 0.004, 0.17, Vector3(float(sx), -0.018, -0.26), black, 8)
+		if muzzle:
+			muzzle.position = Vector3(0.0, 0.022, -0.745)
 	if laser and laser.mesh is BoxMesh:
 		var lmat := (laser.mesh as BoxMesh).material as StandardMaterial3D
 		if lmat:
@@ -1417,42 +1565,72 @@ func _apply_marksman_look() -> void:
 			(laser.mesh as BoxMesh).material = lmat
 
 
-## Juggernaut: plate front and back, heavy pauldrons, full armour helmet
-## (knocked off by the first headshot), drum-fed gun.
+## Juggernaut: articulated hard armour (chest + fauld + back plates, gorget,
+## layered pauldrons, thigh and shin guards), full armour helmet with a lit
+## visor slit (knocked off by the first headshot), belt-fed LMG.
 func _apply_juggernaut_look() -> void:
 	if _torso == null:
 		return
-	var plate := PropUtil.finish(Color(0.17, 0.18, 0.20), 0.74, 0.55)
-	var plate_hi := PropUtil.finish(Color(0.26, 0.27, 0.30), 0.74, 0.55)
-	var hazard := PropUtil.finish(Color(0.70, 0.46, 0.10), 0.78, 0.2)
-	_gear(_torso, _box(Vector3(0.40, 0.36, 0.09)), Vector3(0.0, 0.17, -0.135), plate)
-	_gear(_torso, _box(Vector3(0.30, 0.035, 0.012)), Vector3(0.0, 0.30, -0.183), hazard)
-	_gear(_torso, _box(Vector3(0.38, 0.34, 0.08)), Vector3(0.0, 0.17, 0.125), plate)
-	for side in [-1.0, 1.0]:
-		var arm := _left_arm if side < 0.0 else _right_arm
+	_recolor_kit({
+		"shirt": Color(0.21, 0.21, 0.18), "pants": Color(0.20, 0.20, 0.17),
+		"carrier": Color(0.14, 0.14, 0.15), "pouch": Color(0.15, 0.15, 0.15),
+		"belt": Color(0.12, 0.12, 0.12), "boots": Color(0.10, 0.10, 0.10),
+	})
+	var plate := EnemyTexRef.shell(Color(0.17, 0.18, 0.20), 0.68, 0.3)
+	var plate_hi := EnemyTexRef.shell(Color(0.25, 0.26, 0.29), 0.66, 0.3)
+	var hazard := EnemyTexRef.shell(Color(0.62, 0.42, 0.10), 0.72)
+	var black := EnemyTexRef.shell(Color(0.10, 0.10, 0.10), 0.62, 0.35)
+	var poly := EnemyTexRef.shell(Color(0.12, 0.12, 0.12), 0.8)
+	# Chest plate, fauld (belly) plate, back plate, gorget.
+	PropUtil.enemy_mesh(_torso, HumanMesh.arc_plate("jug_chest", 0.355, 0.645, [[0.0, 0.430, 0.150, 0.150, -0.004], [0.25, 0.360, 0.205, 0.174, -0.004], [0.6, 0.220, 0.200, 0.170, -0.002], [1.0, 0.060, 0.180, 0.152, 0.0]], 0.022, 20), plate)
+	PropUtil.enemy_mesh(_torso, HumanMesh.arc_plate("jug_fauld", 0.38, 0.62, [[0.0, 0.050, 0.182, 0.156, 0.0], [1.0, -0.100, 0.178, 0.148, 0.0]], 0.018, 16), plate_hi)
+	PropUtil.enemy_mesh(_torso, HumanMesh.arc_plate("jug_back", 0.85, 1.15, [[0.0, 0.430, 0.150, 0.150, 0.004], [0.25, 0.360, 0.200, 0.172, 0.004], [0.6, 0.220, 0.198, 0.168, 0.002], [1.0, 0.060, 0.180, 0.152, 0.0]], 0.022, 20, true), plate)
+	PropUtil.enemy_mesh(_torso, HumanMesh.arc_plate("jug_hazard", 0.42, 0.58, [[0.0, 0.322, 0.205, 0.1755, -0.004], [1.0, 0.300, 0.204, 0.1752, -0.004]], 0.004, 10), hazard)
+	PropUtil.enemy_mesh(_torso, HumanMesh.arc_plate("jug_gorget", 0.0, 1.0, [[0.0, 0.515, 0.100, 0.100, 0.008], [0.5, 0.470, 0.122, 0.116, 0.006], [1.0, 0.425, 0.150, 0.134, 0.004]], 0.020, 28, true), plate_hi)
+	for sd in [-1.0, 1.0]:
+		var s := float(sd)
+		var arm := _left_arm if s < 0.0 else _right_arm
 		if arm:
-			_gear(arm, _box(Vector3(0.16, 0.08, 0.17)), Vector3(side * 0.03, 0.02, 0.0), plate_hi, Vector3(0.0, 0.0, side * -12.0))
+			var u0 := 0.56 if s > 0.0 else 0.06
+			var u1 := 0.94 if s > 0.0 else 0.44
+			PropUtil.enemy_mesh(arm, HumanMesh.arc_plate("jug_paul_a_%d" % int(s), u0, u1, [[0.0, 0.075, 0.060, 0.066, 0.0], [0.3, 0.040, 0.094, 0.100, 0.0], [0.7, -0.030, 0.100, 0.106, 0.0], [1.0, -0.080, 0.096, 0.102, 0.0]], 0.020, 18), plate_hi)
+			PropUtil.enemy_mesh(arm, HumanMesh.arc_plate("jug_paul_b_%d" % int(s), u0 + 0.03 * s, u1 - 0.03 * s, [[0.0, -0.070, 0.090, 0.096, 0.0], [1.0, -0.140, 0.082, 0.088, 0.0]], 0.016, 16), plate)
 	for leg in [_left_leg, _right_leg]:
 		if leg:
-			_gear(leg, _box(Vector3(0.12, 0.20, 0.06)), Vector3(0.0, -0.18, -0.07), plate)
+			PropUtil.enemy_mesh(leg, HumanMesh.arc_plate("jug_thigh", 0.33, 0.67, [[0.0, -0.020, 0.096, 0.106, -0.004], [0.5, -0.135, 0.098, 0.106, -0.008], [1.0, -0.260, 0.086, 0.094, -0.006]], 0.016, 16), plate)
+	for shin in [_left_shin, _right_shin]:
+		if shin:
+			PropUtil.enemy_mesh(shin, HumanMesh.arc_plate("jug_shin", 0.36, 0.64, [[0.0, -0.065, 0.068, 0.078, 0.006], [1.0, -0.255, 0.058, 0.064, 0.004]], 0.012, 14), plate)
 	if _head_node:
+		_hide_std_helmet()
 		var helm := Node3D.new()
 		helm.name = "ArmorHelmet"
 		_head_node.add_child(helm)
-		var dome := _gear(helm, SphereMesh.new(), Vector3(0.0, 0.06, 0.0), plate_hi)
-		(dome.mesh as SphereMesh).radius = 0.155
-		(dome.mesh as SphereMesh).height = 0.30
-		dome.scale = Vector3(1.0, 0.92, 1.08)
-		_gear(helm, _box(Vector3(0.21, 0.15, 0.035)), Vector3(0.0, -0.005, -0.145), plate)
-		var slit_mat := PropUtil.finish(Color(0.9, 0.15, 0.08), 0.8, 0.0)
-		slit_mat.emission_enabled = true
-		slit_mat.emission = Color(1.0, 0.18, 0.08)
-		slit_mat.emission_energy_multiplier = 1.4
-		_gear(helm, _box(Vector3(0.15, 0.018, 0.01)), Vector3(0.0, 0.02, -0.165), slit_mat)
+		var dome := PropUtil.enemy_mesh(helm, HumanMesh.enemy_helmet(36), plate_hi)
+		dome.scale = Vector3(1.12, 1.08, 1.10)
+		PropUtil.enemy_mesh(helm, HumanMesh.arc_plate("jug_face", 0.29, 0.71, [[0.0, 0.078, 0.121, 0.148, -0.004], [0.5, 0.000, 0.126, 0.152, -0.006], [1.0, -0.090, 0.113, 0.138, -0.004]], 0.016, 22), plate)
+		# Ear / cheek guards: close the high-cut dome's ear opening beside the faceplate.
+		for gi in 2:
+			var gu0 := 0.18 if gi == 0 else 0.69
+			PropUtil.enemy_mesh(helm, HumanMesh.arc_plate("jug_cheek_%d" % gi, gu0, gu0 + 0.13, [[0.0, 0.086, 0.130, 0.149, 0.003], [0.45, 0.010, 0.133, 0.152, 0.002], [1.0, -0.078, 0.123, 0.141, 0.0]], 0.016, 10), plate_hi)
+		PropUtil.enemy_mesh(helm, HumanMesh.arc_plate("jug_slit", 0.40, 0.60, [[0.0, 0.036, 0.1250, 0.1540, -0.0055], [1.0, 0.022, 0.1252, 0.1545, -0.0057]], 0.003, 14), EnemyTexRef.glow(Color(1.0, 0.18, 0.08), 1.4), Vector3.ZERO, Vector3.ZERO, "", false)
 		_armor_helmet = helm
+	# Belt-fed LMG with ammo box, shroud, carry handle and folded bipod.
+	var muzzle := _strip_weapon()
 	if _rifle:
-		_rifle.scale = Vector3(1.3, 1.3, 1.12)
-		_gear(_rifle, _cyl(0.062, 0.062, 0.05, 18), Vector3(0.0, -0.075, -0.06), plate, Vector3(0.0, 0.0, 90.0))
+		PropUtil.enemy_block(_rifle, Vector3(0.050, 0.068, 0.25), Vector3(0.0, 0.018, 0.0), black, 0.010, 0.006)
+		PropUtil.enemy_block(_rifle, Vector3(0.048, 0.020, 0.12), Vector3(0.0, 0.060, -0.010), black, 0.008, 0.005)
+		PropUtil.enemy_cyl(_rifle, 0.022, 0.24, Vector3(0.0, 0.030, -0.245), black, 18)
+		PropUtil.enemy_cyl(_rifle, 0.011, 0.16, Vector3(0.0, 0.030, -0.44), black, 12)
+		PropUtil.enemy_cyl(_rifle, 0.016, 0.05, Vector3(0.0, 0.030, -0.54), black, 14)
+		PropUtil.enemy_block(_rifle, Vector3(0.012, 0.030, 0.10), Vector3(0.0, 0.070, -0.20), black, 0.004, 0.004)
+		PropUtil.enemy_block(_rifle, Vector3(0.062, 0.095, 0.11), Vector3(-0.006, -0.080, -0.030), EnemyTexRef.cordura(Color(0.20, 0.20, 0.17)), 0.016, 0.010)
+		PropUtil.enemy_block(_rifle, Vector3(0.028, 0.090, 0.036), Vector3(0.0, -0.060, 0.070), poly, 0.010, 0.006, Vector3(20.0, 0.0, 0.0))
+		PropUtil.enemy_block(_rifle, Vector3(0.042, 0.080, 0.20), Vector3(0.0, -0.004, 0.225), poly, 0.016, 0.010)
+		for sx in [-0.014, 0.014]:
+			PropUtil.enemy_cyl(_rifle, 0.005, 0.20, Vector3(float(sx), 0.002, -0.33), black, 8)
+		if muzzle:
+			muzzle.position = Vector3(0.0, 0.030, -0.57)
 
 
 func _apply_grenadier_look() -> void:
@@ -1461,50 +1639,33 @@ func _apply_grenadier_look() -> void:
 	_grenadier_gear_built = true
 	if visor_mat and not tagged:
 		visor_mat.albedo_color = Color(0.56, 0.40, 0.14)
-
-	var canister_mat := PropUtil.finish(Color(0.24, 0.29, 0.21), 0.78, 0.34)
-	var brass_mat := PropUtil.finish(PropUtil.BRASS, 0.75, 0.52)
-	var trim_mat := PropUtil.finish(Color(0.62, 0.40, 0.14), 0.76, 0.34)
-
-	# Chest bandolier of 3 matte olive/brass frag canisters
-	for i in 3:
-		var holder := Node3D.new()
-		holder.position = Vector3(-0.078 + float(i) * 0.078, 0.245, -0.138)
-		holder.rotation_degrees = Vector3(0.0, 0.0, -14.0)
-		_torso.add_child(holder)
-
-		var body_mi := MeshInstance3D.new()
-		var cyl := CylinderMesh.new()
-		cyl.top_radius = 0.024
-		cyl.bottom_radius = 0.023
-		cyl.height = 0.078
-		cyl.radial_segments = 14
-		cyl.material = canister_mat
-		body_mi.mesh = cyl
-		holder.add_child(body_mi)
-
-		var cap_mi := MeshInstance3D.new()
-		var cap := CylinderMesh.new()
-		cap.top_radius = 0.017
-		cap.bottom_radius = 0.020
-		cap.height = 0.022
-		cap.radial_segments = 12
-		cap.material = brass_mat
-		cap_mi.mesh = cap
-		cap_mi.position = Vector3(0.0, 0.046, 0.0)
-		holder.add_child(cap_mi)
-
-	# Amber-ochre hazard shoulder trim plates on pauldrons
-	for side_idx in [-1.0, 1.0]:
-		var arm_node := _left_arm if side_idx < 0.0 else _right_arm
+	_recolor_kit({
+		"shirt": Color(0.37, 0.34, 0.25), "pants": Color(0.31, 0.29, 0.22),
+		"carrier": Color(0.30, 0.27, 0.18), "pouch": Color(0.29, 0.26, 0.18),
+		"helmet": Color(0.32, 0.30, 0.22),
+	})
+	var amber := EnemyTexRef.cloth(Color(0.60, 0.38, 0.11))
+	var pouch := EnemyTexRef.cordura(Color(0.29, 0.26, 0.18))
+	# Frags in open-top pouches on the shoulder straps and the belt.
+	for p in [Vector3(-0.098, 0.335, -0.150), Vector3(0.098, 0.335, -0.150), Vector3(0.130, -0.030, -0.140)]:
+		var pp: Vector3 = p
+		PropUtil.enemy_block(_torso, Vector3(0.050, 0.040, 0.040), pp + Vector3(0.0, -0.022, 0.0), pouch, 0.016, 0.008)
+		_frag(_torso, pp + Vector3(0.0, 0.012, -0.002))
+	# Amber hazard tape round the helmet and on the sleeve panels.
+	if _head_node:
+		var helm := _head_node.get_node_or_null("Helmet") as Node3D
+		if helm:
+			PropUtil.enemy_mesh(helm, HumanMesh.arc_plate("breacher_tape", 0.0, 1.0, [[0.0, 0.105, 0.0991, 0.1126, 0.006], [1.0, 0.083, 0.109, 0.1238, 0.006]], 0.006, 32, true), amber)
+	for sd in [-1.0, 1.0]:
+		var s := float(sd)
+		var arm_node := _left_arm if s < 0.0 else _right_arm
 		if arm_node:
-			var plate := MeshInstance3D.new()
-			var pbox := BoxMesh.new()
-			pbox.size = Vector3(0.056, 0.042, 0.115)
-			pbox.material = trim_mat
-			plate.mesh = pbox
-			plate.position = Vector3(side_idx * 0.054, -0.02, 0.0)
-			arm_node.add_child(plate)
+			PropUtil.enemy_block(arm_node, Vector3(0.008, 0.050, 0.056), Vector3(s * 0.061, -0.085, -0.002), amber, 0.006, 0.003, Vector3(0.0, 0.0, s * -6.0))
+	# Under-barrel grenade launcher on the carbine.
+	if _rifle:
+		var black := EnemyTexRef.shell(Color(0.11, 0.11, 0.12), 0.62, 0.35)
+		PropUtil.enemy_cyl(_rifle, 0.021, 0.17, Vector3(0.0, -0.026, -0.215), black, 18)
+		PropUtil.enemy_block(_rifle, Vector3(0.030, 0.034, 0.070), Vector3(0.0, -0.030, -0.100), black, 0.008, 0.005)
 
 	# Handheld grenade attached to left forearm (revealed during windup)
 	if _left_forearm:
@@ -1513,35 +1674,13 @@ func _apply_grenadier_look() -> void:
 		hg.position = Vector3(0.0, -0.265, -0.02)
 		hg.visible = false
 		_left_forearm.add_child(hg)
-		var g_body := MeshInstance3D.new()
-		var g_cyl := CylinderMesh.new()
-		g_cyl.top_radius = 0.042
-		g_cyl.bottom_radius = 0.040
-		g_cyl.height = 0.11
-		g_cyl.radial_segments = 14
-		g_cyl.material = canister_mat
-		g_body.mesh = g_cyl
-		hg.add_child(g_body)
-		var g_cap := MeshInstance3D.new()
-		var c_cyl := CylinderMesh.new()
-		c_cyl.top_radius = 0.026
-		c_cyl.bottom_radius = 0.030
-		c_cyl.height = 0.032
-		c_cyl.radial_segments = 12
-		c_cyl.material = brass_mat
-		g_cap.mesh = c_cyl
-		g_cap.position = Vector3(0.0, 0.065, 0.0)
-		hg.add_child(g_cap)
-		var g_led := MeshInstance3D.new()
-		var led_sph := SphereMesh.new()
-		led_sph.radius = 0.028
-		led_sph.height = 0.056
-		led_sph.radial_segments = 10
-		led_sph.rings = 6
-		led_sph.material = PropUtil.finish(Color(0.88, 0.10, 0.08), 0.76, 0.25)
-		g_led.mesh = led_sph
-		g_led.position = Vector3(0.0, 0.088, 0.0)
-		hg.add_child(g_led)
+		_frag(hg, Vector3.ZERO, 1.35)
+		var led := SphereMesh.new()
+		led.radius = 0.010
+		led.height = 0.020
+		led.radial_segments = 8
+		led.rings = 4
+		PropUtil.enemy_mesh(hg, led, EnemyTexRef.glow(Color(1.0, 0.16, 0.08), 1.6), Vector3(0.0, 0.066, 0.0), Vector3.ZERO, "", false)
 		_hand_grenade = hg
 
 
@@ -1606,7 +1745,9 @@ func _spot_crowded(spot: Vector3) -> bool:
 func _get_match() -> Node:
 	if not is_inside_tree():
 		return null
-	return get_tree().get_first_node_in_group("match")
+	if _match_cache == null or not is_instance_valid(_match_cache) or not _match_cache.is_inside_tree():
+		_match_cache = get_tree().get_first_node_in_group("match")
+	return _match_cache
 
 
 func _is_point_playable(pt: Vector3, margin: float = 0.65) -> bool:
@@ -2026,6 +2167,18 @@ func _steer_direction(desired: Vector3, probe_dist: float = 1.65) -> Vector3:
 	wish = wish.normalized()
 	if not is_inside_tree() or get_world_3d() == null:
 		return wish
+	if _steer_cache_t > 0.0 and wish.dot(_steer_cache_wish) > 0.97 and absf(probe_dist - _steer_cache_probe) < 0.35:
+		return _steer_cache_out
+	var out := _steer_direction_uncached(wish, probe_dist)
+	_steer_cache_wish = wish
+	_steer_cache_out = out
+	_steer_cache_probe = probe_dist
+	# Clear paths can be trusted a little longer than tight squeezes around obstacles.
+	_steer_cache_t = (0.12 if out.dot(wish) > 0.99 else 0.07) + randf() * 0.03
+	return out
+
+
+func _steer_direction_uncached(wish: Vector3, probe_dist: float) -> Vector3:
 	var direct_clr := _dir_clearance(wish, probe_dist)
 	if direct_clr >= probe_dist * 0.96 and _wall_follow_t <= 0.0:
 		return wish
@@ -2207,6 +2360,7 @@ func set_dormant(look: Vector3, patrol: Array) -> void:
 	_wait = randf_range(0.4, 2.6)
 	_dest = Vector3.ZERO
 	_suspicion = 0.0
+	_heard_t = 0.0
 	_alert_delay = -1.0
 	face_point(_post_look)
 
@@ -2256,27 +2410,49 @@ func _tick_dormant(player: Node3D, delta: float) -> void:
 		to.y = 0.0
 		var d := to.length()
 		var gain := 0.0
-		if d < sight_range and d > 0.01:
+		var low := bool(player.get("crouching"))
+		# A crouched silhouette is smaller and lower: it has to be closer to be picked out.
+		var eye_range := sight_range * (0.72 if low else 1.0)
+		var in_sight := false
+		if d < eye_range and d > 0.01:
 			var fwd := -global_transform.basis.z
 			fwd.y = 0.0
 			var facing := fwd.normalized().dot(to / d)
 			if facing > 0.42:
-				gain = 1.0 + (sight_range - d) / sight_range * 3.2
-			elif facing > -0.15 and d < 7.0:
+				gain = 1.0 + (eye_range - d) / eye_range * 3.2
+			elif facing > -0.15 and d < (4.5 if low else 7.0):
 				gain = 0.6
 		if gain > 0.0 and _sees(player):
-			# Crouching in the dark makes Nocturne much harder to pick out.
-			var sneak := 0.55 if bool(player.get("crouching")) else 1.0
+			in_sight = true
+			var sneak := 0.45 if low else 1.0
 			_suspicion += gain * notice_mult * sneak * delta
 			noticing = _suspicion > 0.3
 		else:
 			_suspicion = maxf(0.0, _suspicion - delta * 0.45)
+		# Hearing: footsteps carry, muffled by walls. Crouched movement makes no sound at all.
+		var noise_r := float(player.call("footstep_noise_radius")) if player.has_method("footstep_noise_radius") else 0.0
+		if noise_r > 0.0:
+			var hd := global_position.distance_to(player.global_position)
+			if not in_sight and not _sees(player):
+				noise_r *= 0.55
+			if hd < noise_r:
+				_heard_t = 1.8
+				_heard_pos = player.global_position
+				# Hearing alone only makes a guard turn and look; it is sight that raises the alarm.
+				var ear := (0.5 + (noise_r - hd) / noise_r * 0.8) * notice_mult * delta
+				_suspicion = maxf(_suspicion, minf(_suspicion + ear, 0.8))
+				noticing = noticing or _suspicion > 0.3
 		if _suspicion >= 1.0:
 			_wake()
 			return
 		_visor_flash = maxf(_visor_flash, clampf(_suspicion, 0.0, 1.0) * 0.8)
-		if noticing:
-			# Stop and stare: a readable warning before the alarm goes up.
+		if _heard_t > 0.0:
+			_heard_t -= delta
+		if noticing or _heard_t > 0.0:
+			# Stop and stare (or turn toward a sound): a readable warning before the alarm goes up.
+			if not noticing:
+				to = _heard_pos - global_position
+				to.y = 0.0
 			var yaw_to := atan2(-to.x, -to.z)
 			rotation.y = lerp_angle(rotation.y, yaw_to, 1.0 - exp(-3.0 * delta))
 			velocity.x = move_toward(velocity.x, 0.0, 10.0 * delta)
@@ -2377,10 +2553,16 @@ func _strafe(player: Node3D, delta: float) -> void:
 
 
 func _separate() -> void:
+	var here := global_position
 	for other in get_tree().get_nodes_in_group("enemy"):
-		if other == self or bool(other.get("dead")):
+		if other == self:
 			continue
-		var off: Vector3 = global_position - other.global_position
+		var oe := other as Enemy
+		if oe == null or oe.dead:
+			continue
+		var off: Vector3 = here - oe.global_position
+		if absf(off.x) > 1.3 or absf(off.z) > 1.3:
+			continue
 		off.y = 0.0
 		var dist := off.length()
 		if dist < 1.25 and dist > 0.001:
@@ -2416,12 +2598,16 @@ func _animate_body(delta: float) -> void:
 	var live_head := base_head + Vector3(local_lean.x, crouch_drop * 1.06, local_lean.z)
 	if head_point:
 		head_point.position = live_head
-	var h_area := get_node_or_null("HeadHit") as Area3D
+	if _head_hit_area == null:
+		_head_hit_area = get_node_or_null("HeadHit") as Area3D
+	var h_area := _head_hit_area
 	if h_area:
 		h_area.position = live_head
 	if ping:
 		ping.position = Vector3(local_lean.x, 2.22 * body_scale + crouch_drop, local_lean.z)
-	var cs := get_node_or_null("CollisionShape3D") as CollisionShape3D
+	if _body_shape == null:
+		_body_shape = get_node_or_null("CollisionShape3D") as CollisionShape3D
+	var cs := _body_shape
 	if cs and cs.shape is CapsuleShape3D:
 		var cap := cs.shape as CapsuleShape3D
 		var target_h := lerpf(1.55, 1.02, _crouch_blend) * body_scale

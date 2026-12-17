@@ -115,7 +115,7 @@ var _tut_did_execute := false
 var _tut_step_targets_total := 0
 var _tut_advancing := false
 
-# Story Mode State (Mission 01: The Penthouse Job)
+# Story Mode State (Mission 01: Penthouse)
 const LEDGER_HEIST_DUR := 1.8
 var cutscene_active := false
 var story_complete := false
@@ -241,13 +241,25 @@ func get_story_status() -> Dictionary:
 		elif ballroom_dist_m > 12.0 and (player is Node3D and (player as Node3D).global_position.z > 44.0):
 			objective = "Breach the Grand Gala Ballroom ahead and fight north toward the Host's Study."
 		else:
-			objective = "Fight through the Ballroom, Velvet Gallery and Conservatory to the Vault Ledger."
+			var pz := (player as Node3D).global_position.z if player is Node3D else 0.0
+			if pz > -4.0:
+				objective = "Cross the Ballroom. The grand staircase at the north end climbs to the Velvet Gallery."
+			elif pz > -16.0:
+				objective = "Up the grand staircase. Stay low: a sentry watches the landing."
+			elif pz > -58.0:
+				objective = "Velvet Gallery, second floor. The service stair north climbs to the Conservatory."
+			elif pz > -70.0:
+				objective = "Climb the service stair to the Conservatory."
+			elif pz > -114.0:
+				objective = "Conservatory, third floor. Mind the marksmen on the mezzanines above. The study stair is north."
+			else:
+				objective = "Up the last stair to the Host's Study and the Vault Ledger."
 	else:
 		objective = "Alarm triggered! Push across the Skybridge and reach the Extraction Helipad."
 	return {
 		"active": is_story() and not in_main_menu,
 		"complete": story_complete,
-		"title": str(spec.get("name", "MISSION 01 // THE PENTHOUSE JOB")),
+		"title": str(spec.get("name", "MISSION 01 // PENTHOUSE")),
 		"objective": objective,
 		"distance_m": dist_m,
 		"ballroom_dist_m": ballroom_dist_m,
@@ -455,6 +467,7 @@ func get_tutorial_status() -> Dictionary:
 
 func _ready() -> void:
 	_setup_painterly_post()
+	_prewarm_enemy_kinds()
 	var skip_menu := _RunConfig.skip_menu_on_reload
 	_RunConfig.skip_menu_on_reload = false
 	if skip_menu and _RunConfig.game_mode == "story":
@@ -470,6 +483,27 @@ func _ready() -> void:
 		_spawn_gel_caches(2)
 		_spawn_wave()
 		enter_main_menu()
+
+
+static var _kinds_prewarmed := false
+
+
+## Each enemy kind's kit (meshes, procedural textures, merged bodies) is generated the first
+## time one is built, which can take a few hundred ms. Do it once while the game boots so
+## the first breacher or marksman of a fight never freezes the frame.
+func _prewarm_enemy_kinds() -> void:
+	if _kinds_prewarmed:
+		return
+	_kinds_prewarmed = true
+	var t0 := Time.get_ticks_msec()
+	for k in ["rifleman", "grenadier", "breacher", "marksman", "juggernaut"]:
+		var e := ENEMY_SCENE.instantiate() as Enemy
+		e.position = Vector3(0.0, -400.0, 0.0)
+		add_child(e)
+		e.remove_from_group("enemy")
+		e.configure(1, k == "grenadier", k)
+		e.free()
+	print_verbose("Enemy kinds prewarmed in %d ms" % (Time.get_ticks_msec() - t0))
 
 
 func _ensure_player_signals() -> void:
@@ -967,6 +1001,16 @@ func end_story_cutscene(_skipped: bool = false) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
+## Quit from the pause menu: keep the run (same rule as returning to the menu), then exit.
+func quit_game() -> void:
+	var player := get_tree().get_first_node_in_group("player") if is_inside_tree() else null
+	var is_alive := (not player_down) and (player == null or not bool(player.get("dead")))
+	if not in_main_menu and is_alive and not run_victory and not story_complete and not is_tutorial():
+		save_current_game()
+	Engine.time_scale = 1.0
+	get_tree().quit()
+
+
 func return_to_main_menu() -> void:
 	var player := get_tree().get_first_node_in_group("player") if is_inside_tree() else null
 	var is_alive := (not player_down) and (player == null or not bool(player.get("dead")))
@@ -976,6 +1020,7 @@ func return_to_main_menu() -> void:
 	_RunConfig.skip_menu_on_reload = false
 	Engine.time_scale = 1.0
 	if is_inside_tree():
+		get_tree().paused = false
 		get_tree().set_meta("executing", false)
 		get_tree().reload_current_scene()
 
@@ -1702,6 +1747,9 @@ func _on_player_ammo_changed(weapon_id: String, mag: int, _mag_max: int, _reserv
 		return
 	var player := get_tree().get_first_node_in_group("player") as Node3D
 	if player == null:
+		return
+	# Suppressed weapons (the 92FS-SD) are never heard.
+	if bool((WeaponCatalog.WEAPONS.get(weapon_id, {}) as Dictionary).get("suppressed", false)):
 		return
 	var radius := 18.0
 	match weapon_id:
@@ -3366,23 +3414,24 @@ func _setup_env(
 	world.sky = sky
 	world.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	world.ambient_light_color = ambient_col
-	world.ambient_light_energy = ambient_energy * 0.85
+	world.ambient_light_energy = ambient_energy * 0.78
 	world.tonemap_mode = Environment.TONE_MAPPER_ACES
-	world.tonemap_exposure = 1.08
-	world.tonemap_white = 4.2
+	world.tonemap_exposure = 1.1
+	world.tonemap_white = 5.0
 	world.adjustment_enabled = true
 	world.adjustment_brightness = 1.0
-	world.adjustment_contrast = 1.12
-	world.adjustment_saturation = 1.15
+	world.adjustment_contrast = 1.14
+	world.adjustment_saturation = 1.12
 	world.fog_enabled = true
 	world.fog_mode = Environment.FOG_MODE_EXPONENTIAL
-	world.fog_density = fog_density
+	# Thinner haze so mid-distance forms keep their contrast.
+	world.fog_density = fog_density * 0.68
 	world.fog_light_color = fog_col
 	world.glow_enabled = true
-	world.glow_intensity = 0.42
+	world.glow_intensity = 0.38
 	world.glow_strength = 0.64
-	world.glow_bloom = 0.14
-	world.glow_hdr_threshold = 1.04
+	world.glow_bloom = 0.06
+	world.glow_hdr_threshold = 1.1
 	env.environment = world
 	root.add_child(env)
 
@@ -3401,11 +3450,16 @@ func _add_key_and_fill_lights(
 	sun.light_color = key_col
 	sun.light_energy = key_energy * 1.12
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.022
-	sun.shadow_normal_bias = 1.05
-	sun.shadow_blur = 1.25
+	sun.shadow_bias = 0.02
+	sun.shadow_normal_bias = 0.9
+	sun.shadow_blur = 0.75
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun.directional_shadow_max_distance = 135.0
+	# Tighter cascades pack more shadow-map texels near the camera for crisp contact shadows.
+	sun.directional_shadow_max_distance = 95.0
+	sun.directional_shadow_split_1 = 0.07
+	sun.directional_shadow_split_2 = 0.18
+	sun.directional_shadow_split_3 = 0.42
+	sun.directional_shadow_blend_splits = true
 	root.add_child(sun)
 
 	var fill := DirectionalLight3D.new()

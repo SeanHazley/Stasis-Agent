@@ -1,6 +1,6 @@
 # Stasis Agent
 
-A third-person shooter about bending time. You play Nocturne, an agent who can stop time mid-dive, mark targets and drop them all in one motion. There are two ways to play: a roguelite wave survival mode and a short story campaign.
+A third-person stealth-action shooter about bending time. You play Nocturne, an agent who can stop time mid-dive, mark targets and drop them all in one motion, or slip past and silently drop guards before anyone knows he is there. There are two ways to play: a roguelite wave survival mode and a short story campaign.
 
 Made in [Godot 4.8](https://godotengine.org/).
 
@@ -17,7 +17,7 @@ Made in [Godot 4.8](https://godotengine.org/).
 
 **Story Mode.** Three linear missions:
 
-1. **The Penthouse Job.** Get from the street into a sky-high gala and steal the ledger.
+1. **Penthouse.** Infiltrate a gala at the top of a skyscraper and climb it floor by floor: the ballroom, a grand staircase to the gallery, a stairwell to the conservatory (with guarded mezzanine walkways above), and a last stair to the Host's Study. Steal the ledger and get out across the skybridge to the helipad.
 2. **Ashen Citadel.** Sneak into a fortress-monastery at dusk. Stay unseen, or the bells ring and the gates drop.
 3. **Meridian Skyline.** Cross eleven rooftops at dawn to reach a helipad. Time leap the gaps or use the boards, ladders and fire escapes.
 
@@ -25,12 +25,14 @@ Made in [Godot 4.8](https://godotengine.org/).
 
 ## Gameplay
 
+- **Stealth.** In the story missions, guards start out unaware. They spot you by sight and hear your footsteps when you walk or sprint near them (sprinting is louder). Crouching makes you silent and harder to see. A guard who hears something turns to look, and if he sees you he raises the alarm. A small tag above your weapon shows when your footsteps can be heard.
+- **Suppressed pistol.** Every level starts you with the 92FS-SD. Guards never hear its shots, and a guard killed with it drops silently. A guard you wound but don't kill will still raise the alarm, so aim for the head.
 - **Time leap.** Stop time and dive, firing while you fly.
 - **Mark and execute.** Tag enemies, then take them all out at once.
 - **Dead-eye focus.** Hold to slow time and line up shots.
-- **Weapons.** You carry two guns. You start with a pistol and can pick up an SMG, shotgun, magnum, rifle or coilgun from fallen enemies. Ammo is limited, so grab what enemies drop.
+- **Weapons.** You carry two guns. You start with the suppressed pistol and find an SMG, shotgun, magnum, rifle or coilgun along the way. Walk up to a gun and it lights up with an outline and an **E** prompt; press E to pick it up or swap it for the gun in your hand. Ammo is limited, so grab what enemies drop.
 - **Melee.** Pistol whips, hooks and rifle-butt strikes.
-- **Cover and stealth.** Take cover and crouch to sneak past guards.
+- **Cover and crouch.** Take cover behind low walls and furniture. Crouching is slower but silent, and your aim is steadier and your recoil lighter while crouched.
 - **Enemies.** Riflemen, breachers, grenadiers, marksmen and juggernauts. They notice you, call for help and move in instead of all appearing at once.
 
 ## Controls
@@ -47,15 +49,15 @@ Made in [Godot 4.8](https://godotengine.org/).
 | X (hold) | Dead-eye focus |
 | Alt | Mark target |
 | Ctrl | Execute marked targets |
-| E | Melee strike, or swap for a dropped gun |
+| E | Melee strike / takedown, or pick up the gun you are standing at |
 | Q | Take / leave cover |
-| C | Crouch |
+| C | Crouch (silent movement) |
 | 1–2 / mouse wheel | Switch gun slot |
-| Tab / B | Armory |
-| Esc | Pause |
-| F5 | Save run |
+| Tab / B | Armory and powers |
+| Esc | Pause menu |
+| F5 | Quick save |
 
-Mouse sensitivity, volume, field of view and invert-Y can be changed from **Controls** in the main menu.
+Press **Esc** in a mission to pause. The pause menu lets you resume, save, open the armory, view the controls and change settings, quit to the main menu, or quit the game. Mouse sensitivity, volume, field of view and invert-Y can be changed there or from **Controls** in the main menu.
 
 ## Running the game
 
@@ -88,7 +90,7 @@ The `tests/` folder holds scripts that drive the game automatically and report p
 godot --path . --resolution 1280x720 -s tests/rooftops_probe.gd -- screenshots
 ```
 
-`combat_probe.gd` and `style_probe.gd` can run without a window by adding `--headless`. Some probes play the story missions and can overwrite your save file, so back it up first.
+`stealth_probe.gd` checks the stealth rules (silent crouching, heard footsteps, the suppressed pistol, gun pickups), and `enemy_lookbook_probe.gd` takes close-up shots of every enemy type. `combat_probe.gd` and `style_probe.gd` can run without a window by adding `--headless`. Some probes play the story missions and can overwrite your save file, so back it up first.
 
 ## Credits
 

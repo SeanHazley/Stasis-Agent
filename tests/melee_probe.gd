@@ -64,8 +64,11 @@ func _run() -> void:
 		p.set("yaw", 0.0)
 		p.set("pitch", 0.0)
 		var e := foes[0] as Node3D
+		e.set_physics_process(true)
 		for i in range(1, foes.size()):
+			# Parked off-stage and frozen (off the map they would fall and die).
 			(foes[i] as Node3D).global_position = Vector3(40.0 + float(i) * 2.0, 0.0, 40.0)
+			(foes[i] as Node).set_physics_process(false)
 			(foes[i] as Node).call("brace_for_melee", 60.0)
 		e.global_position = base + Vector3(0.0, 0.0, -1.7)
 		e.call("face_point", base)

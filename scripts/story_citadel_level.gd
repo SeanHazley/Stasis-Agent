@@ -150,7 +150,7 @@ static func build(root: Node3D) -> Dictionary:
 	]
 
 	var pickups: Array[Dictionary] = [
-		{"pos": Vector3(-17.6, 0.0, 52.0), "weapon_id": "smg", "label": "VX-9 SUPPRESSED SMG"},
+		{"pos": Vector3(-17.6, 0.0, 52.0), "weapon_id": "smg", "label": "VX-9 SMG"},
 		{"pos": Vector3(-16.6, 0.0, 4.0), "weapon_id": "magnum", "label": "BLACKHAWK .50 MAGNUM"},
 		{"pos": Vector3(-15.6, 0.0, -37.5), "weapon_id": "shotgun", "label": "GALA-12 PUMP SHOTGUN"},
 	]
@@ -257,15 +257,24 @@ static func _build_dusk(parent: Node3D) -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.34, 0.27, 0.33)
-	env.ambient_light_energy = 0.78
+	# Brighter twilight ambient so the shaded half of each courtyard still reads.
+	env.ambient_light_color = Color(0.38, 0.31, 0.37)
+	env.ambient_light_energy = 1.0
 	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_light_color = Color(0.44, 0.30, 0.30)
-	env.fog_density = 0.0058
+	env.fog_density = 0.0036
+	env.fog_sky_affect = 0.35
 	env.glow_enabled = true
-	env.glow_intensity = 0.5
-	env.glow_bloom = 0.12
+	env.glow_intensity = 0.42
+	env.glow_bloom = 0.05
+	env.glow_hdr_threshold = 1.1
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.08
+	env.tonemap_white = 5.0
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.03
+	env.adjustment_saturation = 1.06
 	var we := WorldEnvironment.new()
 	we.name = "CitadelDusk"
 	we.environment = env
@@ -275,9 +284,17 @@ static func _build_dusk(parent: Node3D) -> void:
 	var sun := DirectionalLight3D.new()
 	sun.name = "DuskSun"
 	sun.light_color = Color(1.0, 0.62, 0.38)
-	sun.light_energy = 1.25
+	sun.light_energy = 1.3
 	sun.shadow_enabled = true
-	sun.shadow_bias = 0.04
+	sun.shadow_bias = 0.025
+	sun.shadow_normal_bias = 0.9
+	sun.shadow_blur = 0.75
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun.directional_shadow_max_distance = 90.0
+	sun.directional_shadow_split_1 = 0.07
+	sun.directional_shadow_split_2 = 0.18
+	sun.directional_shadow_split_3 = 0.42
+	sun.directional_shadow_blend_splits = true
 	sun.rotation_degrees = Vector3(-17.0, -62.0, 0.0)
 	parent.add_child(sun)
 	var sky_fill := DirectionalLight3D.new()

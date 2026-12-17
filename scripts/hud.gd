@@ -58,6 +58,14 @@ var _settings_cache: Dictionary = {}
 
 # Pause terminal state
 var menu_open := false
+# Pause menu (ESC): shares menu_open's time hold, draws its own panel instead of the terminal.
+var _pause_open := false
+var _pause_view := "main" # "main" or "controls"
+var _pause_index := 0
+var _pause_note := ""
+var _pause_note_t := 0.0
+var _pause_confirm := ""
+var _pause_mouse_anchor := Vector2(-9999.0, -9999.0)
 var active_tab := 1 # 0=BRIEFING, 1=POWERS, 2=ARMORY, 3=AUGMENTS, 4=MANUAL
 var selected_category := "power" # "power", "weapon", "enhancement"
 var selected_id := "chrono_leap"
@@ -247,7 +255,7 @@ func start_story_cutscene(level_id: String = "story_penthouse") -> void:
 	elif level_id == "story_rooftops":
 		_cutscene.call("start", _StoryCutscene.MISSION3_DIALOGUE, "MISSION 03 // MERIDIAN SKYLINE")
 	else:
-		_cutscene.call("start", _StoryCutscene.MISSION1_DIALOGUE, "MISSION 01 // THE PENTHOUSE JOB")
+		_cutscene.call("start", _StoryCutscene.MISSION1_DIALOGUE, "MISSION 01 // PENTHOUSE")
 	queue_redraw()
 
 
@@ -273,6 +281,9 @@ func set_menu_open(open: bool, tab_index: int = -1) -> void:
 	if open and (_awaiting_augment() or _is_cutscene_active()):
 		return
 	menu_open = open
+	if not open:
+		_pause_open = false
+		_set_world_paused(false)
 	_hover_zone = ""
 	if tab_index >= 0 and tab_index < TAB_NAMES.size():
 		active_tab = tab_index
@@ -340,6 +351,9 @@ func _input(event: InputEvent) -> void:
 	if _awaiting_augment():
 		_input_draft(event)
 		return
+	if _pause_open:
+		_input_pause(event)
+		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		var k := (event as InputEventKey).keycode
 		if not menu_open and (k == KEY_ENTER or k == KEY_KP_ENTER) and (_is_intermission() or _is_advancing_chamber()):
@@ -370,7 +384,7 @@ func _input(event: InputEvent) -> void:
 			if menu_open:
 				set_menu_open(false)
 			else:
-				set_menu_open(true, 0)
+				set_pause_open(true)
 			_mark_input_handled()
 			return
 		elif menu_open:
@@ -475,6 +489,7 @@ func _pick_augment(idx: int) -> void:
 
 
 func _retry() -> void:
+	_set_world_paused(false)
 	_RunConfig.skip_menu_on_reload = true
 	Engine.time_scale = 1.0
 	if is_inside_tree():
@@ -518,6 +533,13 @@ func _step_item(step: int) -> void:
 func _handle_zone_click(z: Dictionary) -> void:
 	var kind := str(z.get("kind", ""))
 	match kind:
+		"pause_item":
+			_pause_index = int(z.get("index", 0))
+			_activate_pause_item()
+		"pause_setting":
+			_pause_step_setting(str(z.get("key", "")), float(z.get("delta", 0.0)))
+		"pause_back":
+			_pause_view = "main"
 		"tab":
 			active_tab = int(z.get("index", 1))
 			_switch_tab(0)
@@ -642,6 +664,7 @@ func _process(delta: float) -> void:
 	var real_dt := clampf(float(now_usec - _last_hud_usec) * 0.000001, 0.0001, 0.05) if _last_hud_usec > 0 else clampf(delta / maxf(Engine.time_scale, 0.001), 0.0001, 0.05)
 	_last_hud_usec = now_usec
 	_clock += real_dt
+	_pause_note_t = maxf(0.0, _pause_note_t - real_dt)
 	_bind_player()
 	if match_node == null:
 		match_node = get_tree().get_first_node_in_group("match")
@@ -842,6 +865,9 @@ func _draw() -> void:
 	if _is_cutscene_active():
 		return
 	_click_zones.clear()
+	if menu_open and _pause_open:
+		_draw_pause()
+		return
 	if menu_open:
 		_draw_terminal()
 		_draw_save_banner()
@@ -989,26 +1015,26 @@ func _draw_time_stop_fx(center: Vector2) -> void:
 
 func _draw_crosshair(center: Vector2) -> void:
 	var color := Color(0.94, 0.92, 0.86, 0.88)
-	var gap := 7.0
-	var arm := 8.0
+	var gap := 4.5
+	var arm := 5.2
 	var weapon_id := "pistol"
 	if player:
 		weapon_id = str(player.get("equipped_weapon"))
 		var kind := str(player.get("aim_kind"))
 		if bool(player.get("executing")):
-			gap = 2.0
-			arm = 5.0
+			gap = 1.6
+			arm = 3.4
 			color = K.SIGNAL
 		elif kind == "head":
-			gap = 3.0
-			arm = 11.0
+			gap = 2.2
+			arm = 7.0
 			color = K.SIGNAL
 		elif kind == "tagged":
 			color = K.BRASS
 		elif kind == "body":
 			color = Color(1.0, 0.78, 0.66, 0.95)
-	gap = lerpf(gap, 2.6, _ads_t)
-	arm = lerpf(arm, 6.0, _ads_t)
+	gap = lerpf(gap, 2.0, _ads_t)
+	arm = lerpf(arm, 4.0, _ads_t)
 	var ring_scale := lerpf(1.0, 0.56, _ads_t)
 	var is_reloading := _p_bool("reloading")
 	if is_reloading and player and player.has_method("get_reload_progress"):
@@ -1020,15 +1046,15 @@ func _draw_crosshair(center: Vector2) -> void:
 		K.text(self, K.tracked(), Vector2(center.x - 44.0, center.y + 34.0), "RELOADING", 8, K.alpha(K.CHRONO, 0.90), HORIZONTAL_ALIGNMENT_CENTER, 88.0)
 	else:
 		if weapon_id == "shotgun":
-			draw_arc(center, 22.0 * ring_scale, 0.0, TAU, 36, K.alpha(color, 0.5), 1.4, true)
+			draw_arc(center, 15.0 * ring_scale, 0.0, TAU, 36, K.alpha(color, 0.5), 1.2, true)
 		elif weapon_id == "rifle":
-			draw_arc(center, 14.0 * ring_scale, 0.0, TAU, 32, K.alpha(color, 0.45), 1.2, true)
+			draw_arc(center, 10.0 * ring_scale, 0.0, TAU, 32, K.alpha(color, 0.45), 1.0, true)
 		var shadow := Color(0, 0, 0, 0.45)
 		for d in [Vector2(1, 0), Vector2(-1, 0), Vector2(0, 1)]:
-			draw_line(center + d * gap + Vector2(1, 1), center + d * (gap + arm) + Vector2(1, 1), shadow, 2.0)
-			draw_line(center + d * gap, center + d * (gap + arm), color, 1.6, true)
+			draw_line(center + d * gap + Vector2(1, 1), center + d * (gap + arm) + Vector2(1, 1), shadow, 1.7)
+			draw_line(center + d * gap, center + d * (gap + arm), color, 1.3, true)
 		# Top arm left open: reads as a sight post rather than a generic plus.
-		draw_circle(center, 1.6, color)
+		draw_circle(center, 1.25, color)
 		if player and player.has_method("weapon_uses_ammo") and bool(player.call("weapon_uses_ammo", weapon_id)):
 			var mag_n := int(player.call("get_ammo_in_mag", weapon_id))
 			var res_n := int(player.call("get_ammo_reserve", weapon_id))
@@ -1040,25 +1066,25 @@ func _draw_crosshair(center: Vector2) -> void:
 	if _hit_t > 0.001:
 		var u := clampf(_hit_t / maxf(_hit_max_t, 0.01), 0.0, 1.0)
 		var hcol := K.BONE
-		var inner := 6.0
-		var outer := 13.0
-		var thick := 2.0
+		var inner := 4.5
+		var outer := 10.0
+		var thick := 1.7
 		if _hit_kind == "head":
 			hcol = K.SIGNAL
-			inner = 5.0
-			outer = 16.0 + (1.0 - u) * 5.0
-			thick = 2.6
+			inner = 4.0
+			outer = 12.5 + (1.0 - u) * 4.0
+			thick = 2.2
 		elif _hit_kind == "kill":
 			hcol = K.SIGNAL.lerp(K.BRASS, 0.25)
-			inner = 6.0
-			outer = 15.0 + (1.0 - u) * 4.0
-			thick = 2.4
+			inner = 4.5
+			outer = 11.5 + (1.0 - u) * 3.0
+			thick = 2.0
 		elif _hit_kind == "armor":
 			hcol = K.CHRONO
-			inner = 7.0
-			outer = 15.0
-			thick = 2.3
-			K.diamond(self, center, 11.0 + (1.0 - u) * 4.0, K.alpha(K.CHRONO, u * 0.8), false)
+			inner = 5.5
+			outer = 11.5
+			thick = 2.0
+			K.diamond(self, center, 8.5 + (1.0 - u) * 3.0, K.alpha(K.CHRONO, u * 0.8), false)
 		var hc := K.alpha(hcol, u)
 		for diag in [Vector2(1, 1), Vector2(-1, 1), Vector2(1, -1), Vector2(-1, -1)]:
 			var dn := (diag as Vector2).normalized()
@@ -1502,8 +1528,16 @@ func _hp() -> float:
 
 
 ## Bottom-left chronometer: health, focus and execute as concentric dials.
+## Bottom-left vitals dial: health (outer), focus (middle) and execute charge (inner).
+const DIAL_R := 44.0
+
+
+func _dial_center() -> Vector2:
+	return Vector2(16.0 + DIAL_R, size.y - 16.0 - DIAL_R)
+
+
 func _draw_status_cluster() -> void:
-	var c := Vector2(96.0, size.y - 96.0)
+	var c := _dial_center()
 	var start := PI * 0.75
 	var sweep := PI * 1.5
 	var hp := _hp()
@@ -1513,36 +1547,26 @@ func _draw_status_cluster() -> void:
 	var temporal := player != null and (bool(player.get("focusing")) or str(player.get("leap_phase")) != "none" or bool(player.get("shootdodge_air")))
 	var pulse := 0.5 + 0.5 * sin(_clock * 6.0)
 
-	draw_circle(c, 70.0, K.alpha(K.INK, 0.55))
-	draw_arc(c, 70.0, 0.0, TAU, 64, K.alpha(K.LINE, 1.0), 1.0, true)
-	for i in 28:
-		var ang := start + sweep * float(i) / 27.0
+	draw_circle(c, DIAL_R, K.alpha(K.INK, 0.55))
+	draw_arc(c, DIAL_R, 0.0, TAU, 48, K.alpha(K.LINE, 1.0), 1.0, true)
+	for i in 19:
+		var ang := start + sweep * float(i) / 18.0
 		var dir := Vector2(cos(ang), sin(ang))
-		draw_line(c + dir * 66.0, c + dir * (62.0 if i % 9 == 0 else 64.5), K.alpha(K.BONE, 0.25), 1.0)
+		draw_line(c + dir * (DIAL_R - 3.0), c + dir * (DIAL_R - (5.5 if i % 6 == 0 else 4.2)), K.alpha(K.BONE, 0.25), 1.0)
 	var hp_col := K.BONE.lerp(K.SIGNAL, clampf((0.5 - hp) * 2.0, 0.0, 1.0))
 	if hp < 0.3:
 		hp_col = K.SIGNAL.lerp(K.BONE, pulse * 0.4)
-	K.arc_gauge(self, c, 56.0, start, sweep, hp, hp_col, 6.0)
-	K.arc_gauge(self, c, 46.0, start, sweep, adr, K.CHRONO if temporal else K.alpha(K.CHRONO, 0.75), 4.0)
+	K.arc_gauge(self, c, DIAL_R - 9.0, start, sweep, hp, hp_col, 5.0)
+	K.arc_gauge(self, c, DIAL_R - 15.5, start, sweep, adr, K.CHRONO if temporal else K.alpha(K.CHRONO, 0.75), 3.0)
 	var ex_col := K.SIGNAL if exec_ready else K.BRASS
 	if exec_ready:
-		draw_arc(c, 38.0, start, start + sweep, 48, K.alpha(K.SIGNAL, 0.25 + 0.25 * pulse), 9.0, true)
-	K.arc_gauge(self, c, 38.0, start, sweep, gauge, ex_col, 4.0)
-	K.text(self, K.mono(), Vector2(c.x - 40.0, c.y + 8.0), str(int(round(hp * 100.0))), 24, hp_col, HORIZONTAL_ALIGNMENT_CENTER, 80.0)
-	K.text(self, K.tracked(), Vector2(c.x - 40.0, c.y + 22.0), "VITALS", 8, K.DIM, HORIZONTAL_ALIGNMENT_CENTER, 80.0)
-	# Legend in the open bottom gap of the dial.
-	var ly := c.y + 84.0
-	draw_rect(Rect2(c.x - 50.0, ly - 6.0, 6.0, 3.0), hp_col)
-	draw_rect(Rect2(c.x - 14.0, ly - 6.0, 6.0, 3.0), K.CHRONO)
-	draw_rect(Rect2(c.x + 22.0, ly - 6.0, 6.0, 3.0), ex_col)
-	K.text(self, K.tracked(), Vector2(c.x - 42.0, ly), "HP", 7, K.DIM)
-	K.text(self, K.tracked(), Vector2(c.x - 6.0, ly), "FOC", 7, K.DIM)
-	K.text(self, K.tracked(), Vector2(c.x + 30.0, ly), "EXE", 7, K.DIM)
+		draw_arc(c, DIAL_R - 20.5, start, start + sweep, 40, K.alpha(K.SIGNAL, 0.25 + 0.25 * pulse), 6.0, true)
+	K.arc_gauge(self, c, DIAL_R - 20.5, start, sweep, gauge, ex_col, 3.0)
+	K.text(self, K.mono(), Vector2(c.x - 30.0, c.y + 6.0), str(int(round(hp * 100.0))), 17, hp_col, HORIZONTAL_ALIGNMENT_CENTER, 60.0)
+	K.text(self, K.tracked(), Vector2(c.x - 30.0, c.y + 30.0), "HP", 7, K.DIM, HORIZONTAL_ALIGNMENT_CENTER, 60.0)
 
 
 func _draw_weapon_cluster() -> void:
-	var x := 184.0
-	var y := size.y - 166.0
 	var eq_id := str(player.get("equipped_weapon")) if player else "pistol"
 	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(eq_id, WeaponCatalog.WEAPONS["pistol"])
 	var owned: Array = player.get("owned_weapons") if player else ["pistol"]
@@ -1555,26 +1579,22 @@ func _draw_weapon_cluster() -> void:
 	var mag_frac := float(mag_now) / float(maxi(mag_max, 1)) if uses_ammo else 1.0
 	var pulse := 0.5 + 0.5 * sin(_clock * 7.5)
 
-	# Subtle dark translucent backing plate behind weapon name, ammo readout, and pip strip for legibility on bright floors.
-	var ammo_block_w := 304.0 if uses_ammo else 240.0
-	var ammo_plate := Rect2(x - 10.0, y - 12.0, ammo_block_w, 54.0)
-	K.plate(self, ammo_plate, K.alpha(K.INK, 0.66), K.alpha(K.CHRONO if is_reloading else (K.SIGNAL if (uses_ammo and mag_now == 0) else K.LINE), 0.72), 8.0, 1.0)
+	# One compact plate beside the dial: name + ammo, round strip, slot chips.
+	var pw := 236.0
+	var ph := 60.0
+	var dc := _dial_center()
+	var plate := Rect2(dc.x + DIAL_R + 8.0, size.y - 16.0 - ph, pw, ph)
+	var x := plate.position.x + 10.0
+	var top := plate.position.y
+	var edge := K.CHRONO if is_reloading else (K.SIGNAL if (uses_ammo and mag_now == 0) else K.LINE)
+	K.plate(self, plate, K.alpha(K.INK, 0.66), K.alpha(edge, 0.72), 7.0, 1.0)
 
-	# Row 1: Weapon category + ammo status badge
-	K.text(self, K.tracked(), Vector2(x, y), "SIDEARM" if eq_id == "pistol" else "WEAPON", 9, K.BRASS)
+	# Row 1: short name (+ suppressed tag) on the left, magazine / reserve on the right.
+	var name_str := str(wspec.get("short_name", wspec.get("name", "")))
+	K.text_shadow(self, K.display(), Vector2(x, top + 19.0), name_str, 15, K.BONE)
+	if bool(wspec.get("suppressed", false)):
+		K.text(self, K.tracked(), Vector2(x + K.text_w(K.display(), name_str, 15) + 7.0, top + 18.0), "SUPPRESSED", 7, K.alpha(K.CHRONO, 0.85))
 	if uses_ammo:
-		if is_reloading:
-			K.text(self, K.tracked(), Vector2(x + 92.0, y), "RELOADING  %d%%" % int(round(reload_p * 100.0)), 9, K.CHRONO)
-		elif mag_now == 0:
-			K.text(self, K.tracked(), Vector2(x + 92.0, y), "EMPTY  ·  PRESS [R]" if res_now != 0 else "OUT OF AMMO", 9, K.alpha(K.SIGNAL, 0.65 + 0.35 * pulse))
-		elif mag_frac <= 0.28:
-			K.text(self, K.tracked(), Vector2(x + 92.0, y), "LOW MAG  ·  [R]", 9, K.BRASS)
-
-	# Row 2: Weapon display name + oversized Mag / Reserve counter
-	var name_str := str(wspec.get("name", ""))
-	K.text_shadow(self, K.display(), Vector2(x, y + 22.0), name_str, 17, K.BONE)
-	if uses_ammo:
-		var ammo_x := x + maxf(K.text_w(K.display(), name_str, 17) + 14.0, 200.0)
 		var mag_col := K.BONE
 		if is_reloading:
 			mag_col = K.CHRONO
@@ -1583,19 +1603,20 @@ func _draw_weapon_cluster() -> void:
 		elif mag_frac <= 0.28:
 			mag_col = K.BRASS
 		var mag_str := "%02d" % mag_now
-		var res_str := "∞" if res_now < 0 else "%03d" % res_now
-		K.text_shadow(self, K.mono(), Vector2(ammo_x, y + 23.0), mag_str, 24, mag_col)
-		var mw := K.text_w(K.mono(), mag_str, 24)
-		K.text_shadow(self, K.mono(), Vector2(ammo_x + mw + 4.0, y + 22.0), "/ " + res_str, 13, K.BONE.lerp(K.DIM, 0.35) if res_now != 0 else K.SIGNAL)
+		var res_str := "/ " + ("∞" if res_now < 0 else "%03d" % res_now)
+		var rw := K.text_w(K.mono(), res_str, 11)
+		var right := plate.end.x - 10.0
+		K.text(self, K.mono(), Vector2(right - rw, top + 19.0), res_str, 11, K.BONE.lerp(K.DIM, 0.35) if res_now != 0 else K.SIGNAL)
+		var mw := K.text_w(K.mono(), mag_str, 21)
+		K.text_shadow(self, K.mono(), Vector2(right - rw - 4.0 - mw, top + 20.0), mag_str, 21, mag_col)
 
-	# Row 3: Bullet-pip magazine bar (transforms into live reload progress bar while reloading)
-	var bar_y := y + 31.0
-	var bar_w := ammo_block_w - 20.0
+	# Row 2: round strip (becomes the reload bar while reloading).
+	var bar_y := top + 26.0
+	var bar_w := pw - 20.0
 	if uses_ammo and mag_max > 0:
 		if is_reloading:
-			draw_rect(Rect2(x, bar_y, bar_w, 6.0), K.alpha(K.INK, 0.78))
-			draw_rect(Rect2(x, bar_y, bar_w, 6.0), K.alpha(K.CHRONO, 0.45), false, 1.0)
-			draw_rect(Rect2(x + 1.0, bar_y + 1.0, (bar_w - 2.0) * reload_p, 4.0), K.CHRONO)
+			draw_rect(Rect2(x, bar_y, bar_w, 4.0), K.alpha(K.INK, 0.78))
+			draw_rect(Rect2(x, bar_y, bar_w * reload_p, 4.0), K.CHRONO)
 		else:
 			var pips := mini(mag_max, 30)
 			var pip_gap := 2.0 if pips <= 18 else 1.5
@@ -1603,36 +1624,46 @@ func _draw_weapon_cluster() -> void:
 			var filled_pips := int(ceil(mag_frac * float(pips))) if mag_now > 0 else 0
 			var pip_col := K.BONE if mag_frac > 0.28 else (K.BRASS if mag_now > 0 else K.SIGNAL)
 			for pi in pips:
-				var pr := Rect2(x + float(pi) * (pip_w + pip_gap), bar_y, pip_w, 6.0)
-				if pi < filled_pips:
-					draw_rect(pr, pip_col)
-				else:
-					draw_rect(pr, K.alpha(K.BONE, 0.14))
+				var pr := Rect2(x + float(pi) * (pip_w + pip_gap), bar_y, pip_w, 4.0)
+				draw_rect(pr, pip_col if pi < filled_pips else K.alpha(K.BONE, 0.14))
 
-	# Row 4: the two gun slots (keys 1 / 2)
-	var sy := y + 48.0
+	# Row 3: slot chips (keys 1 / 2) and the ammo status on the right.
+	var sy := top + 37.0
 	for i in 2:
 		var wid: String = str(owned[i]) if i < owned.size() else ""
-		var r := Rect2(x + float(i) * 118.0, sy, 112.0, 22.0)
+		var r := Rect2(x + float(i) * 82.0, sy, 78.0, 15.0)
 		var is_eq := not wid.is_empty() and wid == eq_id
 		var is_own := not wid.is_empty()
 		if is_eq:
 			draw_rect(r, K.alpha(K.SIGNAL, 0.9))
 		else:
 			draw_rect(r, K.alpha(K.INK, 0.7))
-			draw_rect(r, K.alpha(K.BONE if is_own else K.FAINT, 0.6 if is_own else 0.35), false, 1.0)
+			draw_rect(r, K.alpha(K.BONE if is_own else K.FAINT, 0.5 if is_own else 0.3), false, 1.0)
 		var tc := K.INK if is_eq else (K.BONE if is_own else K.FAINT)
-		K.text(self, K.mono(), Vector2(r.position.x + 8.0, r.position.y + 15.0), str(i + 1), 11, tc)
-		var label := str((WeaponCatalog.WEAPONS[wid] as Dictionary).get("short_name", wid)) if is_own and WeaponCatalog.WEAPONS.has(wid) else "EMPTY SLOT"
-		K.text(self, K.tracked(), Vector2(r.position.x + 24.0, r.position.y + 15.0), label, 9, tc)
-	# Execute readout and cover state under the weapon strip.
+		K.text(self, K.mono(), Vector2(r.position.x + 5.0, r.position.y + 11.5), str(i + 1), 9, tc)
+		var label := str((WeaponCatalog.WEAPONS[wid] as Dictionary).get("short_name", wid)) if is_own and WeaponCatalog.WEAPONS.has(wid) else "—"
+		K.text(self, K.tracked(), Vector2(r.position.x + 16.0, r.position.y + 11.0), label, 8, tc)
+	if uses_ammo:
+		var status := ""
+		var status_col := K.BRASS
+		if is_reloading:
+			status = "RELOAD %d%%" % int(round(reload_p * 100.0))
+			status_col = K.CHRONO
+		elif mag_now == 0:
+			status = "[R] RELOAD" if res_now != 0 else "NO AMMO"
+			status_col = K.alpha(K.SIGNAL, 0.65 + 0.35 * pulse)
+		elif mag_frac <= 0.28:
+			status = "LOW  [R]"
+		if not status.is_empty():
+			K.text(self, K.tracked(), Vector2(plate.end.x - 10.0 - 60.0, sy + 11.0), status, 8, status_col, HORIZONTAL_ALIGNMENT_RIGHT, 60.0)
+
+	# Transient cues stack above the plate only while they apply.
+	var cue_y := plate.position.y - 6.0
 	var gauge := clampf(float(player.get("execute_gauge")), 0.0, 1.0) if player else 0.0
-	var ty := sy + 56.0
 	if gauge >= 0.999:
-		var kw := K.keycap(self, Vector2(x, ty), "CTRL", 10, K.SIGNAL)
-		K.text(self, K.tracked(), Vector2(x + kw + 8.0, ty), "EXECUTE READY", 11, K.SIGNAL)
-	else:
-		K.text(self, K.tracked(), Vector2(x, ty), "EXECUTE  %d%%" % int(round(gauge * 100.0)), 11, K.BRASS)
+		var kw := K.keycap(self, Vector2(plate.position.x, cue_y), "CTRL", 9, K.SIGNAL, 16.0)
+		K.text(self, K.tracked(), Vector2(plate.position.x + kw + 6.0, cue_y - 1.0), "EXECUTE READY", 9, K.SIGNAL)
+		cue_y -= 22.0
 	if player:
 		var state := ""
 		var badge_col := K.CHRONO
@@ -1680,16 +1711,20 @@ func _draw_weapon_cluster() -> void:
 			state = "COVER IN RANGE  [Q]"
 			badge_col = K.alpha(K.CHRONO, 0.85)
 		elif _p_bool("crouching") or _p_float("crouch_blend", 0.0) > 0.4:
-			state = "CROUCHED"
-			badge_col = K.DIM
+			state = "CROUCHED  ·  SILENT" if _is_story() else "CROUCHED"
+			badge_col = K.CHRONO.lerp(K.DIM, 0.35) if _is_story() else K.DIM
+		elif _is_story() and player and player.has_method("footstep_noise_radius") and float(player.call("footstep_noise_radius")) > 0.0:
+			var loud := float(player.call("footstep_noise_radius")) > 9.0
+			state = "SPRINTING  ·  LOUD FOOTSTEPS" if loud else "FOOTSTEPS AUDIBLE  [C] CROUCH"
+			badge_col = K.BRASS.lerp(Color(1.0, 0.35, 0.2), 0.6 if loud else 0.0)
 		if not state.is_empty():
-			var tw := K.text_w(K.tracked(), state, 9)
-			var pr := Rect2(x, ty + 10.0, tw + 16.0, 18.0)
-			K.plate(self, pr, K.alpha(K.INK, 0.78), K.alpha(badge_col, 0.58), 5.0, 1.0)
-			draw_rect(Rect2(pr.position.x, pr.position.y + 4.0, 2.5, pr.size.y - 4.0), badge_col)
-			K.text(self, K.tracked(), Vector2(pr.position.x + 8.0, pr.position.y + 12.5), state, 9, badge_col)
+			var tw := K.text_w(K.tracked(), state, 8)
+			var pr := Rect2(plate.position.x, cue_y - 14.0, tw + 14.0, 16.0)
+			K.plate(self, pr, K.alpha(K.INK, 0.78), K.alpha(badge_col, 0.58), 4.0, 1.0)
+			draw_rect(Rect2(pr.position.x, pr.position.y + 3.0, 2.0, pr.size.y - 3.0), badge_col)
+			K.text(self, K.tracked(), Vector2(pr.position.x + 7.0, pr.position.y + 11.5), state, 8, badge_col)
 			if bar_prog > 0.02:
-				draw_rect(Rect2(pr.position.x + 3.0, pr.end.y - 2.5, (pr.size.x - 6.0) * bar_prog, 2.0), bar_col)
+				draw_rect(Rect2(pr.position.x + 3.0, pr.end.y - 2.0, (pr.size.x - 6.0) * bar_prog, 2.0), bar_col)
 
 
 func _draw_top_cluster() -> void:
@@ -1697,27 +1732,14 @@ func _draw_top_cluster() -> void:
 	var score_num := int(match_node.get("score")) if match_node else 0
 	var alive_n := int(match_node.get("alive")) if match_node else 0
 	if _is_story():
-		var gala_gold := Color(0.92, 0.72, 0.36)
-		K.text(self, K.tracked(), Vector2(36.0, 36.0), "STORY MODE  ·  NOCTURNE", 10, gala_gold)
-		var cur_env := str(match_node.get("current_env"))
-		var m_code := "M.02" if cur_env == "story_citadel" else ("M.03" if cur_env == "story_rooftops" else "M.01")
-		K.text_shadow(self, K.mono(), Vector2(34.0, 68.0), m_code, 30, K.BONE)
-		var sx := 148.0
-		K.text(self, K.tracked(), Vector2(sx, 46.0), "SCORE", 9, K.DIM)
-		K.text_shadow(self, K.mono(), Vector2(sx, 66.0), K.group_digits(score_num), 18, K.BONE)
-		K.text(self, K.tracked(), Vector2(sx + 104.0, 46.0), "SECURITY", 9, K.DIM)
-		K.text_shadow(self, K.mono(), Vector2(sx + 104.0, 66.0), "%d" % alive_n, 18, K.SIGNAL if alive_n > 0 else K.OK)
-		K.ruler(self, Vector2(36.0, 82.0), 280.0, 28, K.alpha(K.BONE, 0.25), 5, 3.0)
+		# Story HUD keeps the corners clear: just the Bio-Gel count, top right.
 		var s_gels := int(player.get("gels")) if player else 0
 		var rx := size.x - 40.0
-		K.text(self, K.tracked(), Vector2(rx - 140.0, 38.0), "BIO-GEL", 9, K.DIM, HORIZONTAL_ALIGNMENT_RIGHT, 140.0)
-		K.text_shadow(self, K.mono(), Vector2(rx - 140.0, 68.0), "%d" % s_gels, 28, K.BRASS, HORIZONTAL_ALIGNMENT_RIGHT, 140.0)
-		var kw_esc := K.key_hint_width("ESC", "PAUSE", 10)
-		var kw_f5 := K.key_hint_width("F5", "SAVE", 10)
-		var kw_tab := K.key_hint_width("TAB", "ARMORY", 10)
-		K.key_hint(self, Vector2(rx - kw_esc, 92.0), "ESC", "PAUSE", K.BONE, K.DIM, 10)
-		K.key_hint(self, Vector2(rx - kw_esc - kw_f5 - 16.0, 92.0), "F5", "SAVE", K.BONE, K.DIM, 10)
-		K.key_hint(self, Vector2(rx - kw_esc - kw_f5 - kw_tab - 32.0, 92.0), "TAB", "ARMORY", K.BONE, K.DIM, 10)
+		var snum := str(s_gels)
+		var snw := K.text_w(K.mono(), snum, 26)
+		K.text_shadow(self, K.mono(), Vector2(rx - snw, 66.0), snum, 26, K.GEL.lerp(K.BONE, 1.0 - _gel_pop_t) if _gel_last_delta > 0 else K.BONE)
+		K.gel_icon(self, Vector2(rx - snw - 20.0, 56.0), 10.0, _gel_pop_t)
+		draw_string(K.tracked(), Vector2(0, 38.0), "BIO-GEL", HORIZONTAL_ALIGNMENT_RIGHT, size.x - 40.0, 9, K.alpha(K.GEL, 0.85))
 		return
 	if not _is_tutorial():
 		var multi := _is_multi_chamber()
@@ -1789,11 +1811,8 @@ func _draw_top_cluster() -> void:
 	if pop > 0.01 and _gel_last_delta != 0:
 		var sign := "+" if _gel_last_delta > 0 else ""
 		draw_string(K.mono(), Vector2(0, 94.0 - (1.0 - pop) * 10.0), "%s%d" % [sign, _gel_last_delta], HORIZONTAL_ALIGNMENT_RIGHT, size.x - 40.0, 13, K.alpha(K.GEL if _gel_last_delta > 0 else K.SIGNAL, pop))
-	var can_buy := _can_afford_armory_item()
-	var armory_lbl := "ARMORY · GEAR READY" if can_buy else "ARMORY"
-	var armory_col := K.GEL if can_buy else K.DIM
-	var kw := K.key_hint_width("TAB", armory_lbl, 10)
-	K.key_hint(self, Vector2(size.x - 40.0 - kw, 116.0), "TAB", armory_lbl, K.BONE, armory_col, 10)
+	if _can_afford_armory_item():
+		draw_string(K.tracked(), Vector2(0, 112.0), "ARMORY GEAR READY", HORIZONTAL_ALIGNMENT_RIGHT, size.x - 40.0, 9, K.alpha(K.GEL, 0.8))
 
 
 func _can_afford_armory_item() -> bool:
@@ -2058,7 +2077,7 @@ func _draw_story_hud() -> void:
 	var card_w := clampf(size.x - 680.0, 380.0, 540.0)
 	var cr := Rect2((size.x - card_w) * 0.5, 22.0, card_w, 86.0)
 	K.plate(self, cr, K.alpha(K.INK, 0.86), K.alpha(K.CHRONO if stolen else accent, 0.76), 10.0)
-	K.text(self, K.tracked(), cr.position + Vector2(16.0, 22.0), str(info.get("title", "MISSION 01 // THE PENTHOUSE JOB")), 10, accent)
+	K.text(self, K.tracked(), cr.position + Vector2(16.0, 22.0), str(info.get("title", "MISSION 01 // PENTHOUSE")), 10, accent)
 	K.paragraph(self, K.display(), cr.position + Vector2(16.0, 44.0), str(info.get("objective", "")), 13, K.BONE, card_w - 32.0, 16.0, 2)
 	var stat_txt := ""
 	if complete:
@@ -2127,33 +2146,31 @@ func _draw_story_hud() -> void:
 		_click_zones.append({"id": "story_menu", "kind": "action_main_menu", "rect": r_men})
 
 
+## Minimal in-world prompt: only for the gun Nocturne is standing at (it is outlined in 3D).
 func _draw_pickup_prompts() -> void:
 	if player == null or not is_inside_tree():
 		return
 	var cam := get_viewport().get_camera_3d()
-	var p3 := player as Node3D
-	if cam == null or p3 == null:
+	var pk_v: Variant = player.get("near_swap_pickup")
+	if cam == null or pk_v == null or not is_instance_valid(pk_v) or not (pk_v is Node3D):
 		return
-	for node in get_tree().get_nodes_in_group("story_pickup"):
-		if not is_instance_valid(node) or not (node is Node3D) or bool(node.get("collected")):
-			continue
-		var pk := node as Node3D
-		var dist := p3.global_position.distance_to(pk.global_position)
-		if dist > 28.0:
-			continue
-		var world_pos := pk.global_position + Vector3(0.0, 1.18, 0.0)
-		var rel := cam.global_transform.basis.inverse() * (world_pos - cam.global_position)
-		if rel.z >= -0.1:
-			continue
-		var sp := cam.unproject_position(world_pos)
-		if sp.x < 30.0 or sp.x > size.x - 30.0 or sp.y < 30.0 or sp.y > size.y - 30.0:
-			continue
-		var lbl := str(pk.get("display_name")) if pk.get("display_name") else "WEAPON"
-		var txt := "[PICK UP] %s  ·  %dm" % [lbl, int(round(dist))]
-		var tw := K.text_w(K.tracked(), txt, 10)
-		var pr := Rect2(sp.x - tw * 0.5 - 12.0, sp.y - 12.0, tw + 24.0, 22.0)
-		K.plate(self, pr, K.alpha(K.INK, 0.88), K.BRASS, 6.0, 1.2)
-		K.text(self, K.tracked(), Vector2(pr.position.x + 12.0, pr.position.y + 15.0), txt, 10, K.BONE)
+	var pk := pk_v as Node3D
+	if bool(pk.get("collected")):
+		return
+	var world_pos := pk.global_position + Vector3(0.0, 1.02, 0.0)
+	if cam.is_position_behind(world_pos):
+		return
+	var sp := cam.unproject_position(world_pos)
+	var verb := "SWAP" if (pk.has_method("would_swap") and bool(pk.call("would_swap"))) else "PICK UP"
+	var wname := str(pk.get("display_name")) if pk.get("display_name") else "WEAPON"
+	var pulse := 0.85 + 0.15 * sin(float(Time.get_ticks_msec()) * 0.006)
+	var vw := K.text_w(K.tracked(), verb, 10)
+	var total := 18.0 + 8.0 + vw
+	var x0 := sp.x - total * 0.5
+	var kw := K.keycap(self, Vector2(x0, sp.y), "E", 10, K.alpha(K.BRASS, pulse))
+	K.text_shadow(self, K.tracked(), Vector2(x0 + kw + 8.0, sp.y), verb, 10, K.BONE)
+	var nw := K.text_w(K.tracked(), wname, 8)
+	K.text(self, K.tracked(), Vector2(sp.x - nw * 0.5, sp.y + 22.0), wname, 8, K.alpha(K.BRASS, 0.8))
 
 
 func _draw_grenade_indicators() -> void:
@@ -2998,3 +3015,265 @@ func _draw_item_icon(c: Vector2, item_id: String, cat: String, col: Color, r: fl
 				# Chrono capacitor twin rings
 				draw_arc(c + Vector2(-r * 0.18, 0), r * 0.38, 0.0, TAU, 20, col, 1.8, true)
 				draw_arc(c + Vector2(r * 0.18, 0), r * 0.38, 0.0, TAU, 20, col, 1.8, true)
+
+
+# ------------------------------------------------------------------------------
+# Pause menu (ESC)
+# ------------------------------------------------------------------------------
+func set_pause_open(open: bool) -> void:
+	if open and (_awaiting_augment() or _is_cutscene_active()):
+		return
+	_pause_view = "main"
+	_pause_index = 0
+	_pause_note = ""
+	_pause_confirm = ""
+	set_menu_open(open)
+	_pause_open = open
+	_set_world_paused(open)
+	# The cursor reappears at screen centre over the list; don't let that pick an item.
+	_pause_mouse_anchor = get_viewport().get_mouse_position() if open else Vector2(-9999.0, -9999.0)
+	queue_redraw()
+
+
+## A real pause: the whole scene tree stops (enemies, bullets, physics, sound);
+## only this HUD keeps processing so the menu stays live.
+func _set_world_paused(on: bool) -> void:
+	if not is_inside_tree():
+		return
+	if on:
+		process_mode = Node.PROCESS_MODE_ALWAYS
+		get_tree().paused = true
+	elif get_tree().paused:
+		get_tree().paused = false
+		process_mode = Node.PROCESS_MODE_INHERIT
+
+
+var _ui_voice: AudioStreamPlayer
+
+
+func _pause_click(pitch: float = 1.05) -> void:
+	if player == null:
+		return
+	var streams: Variant = player.get("_streams")
+	if not (streams is Dictionary) or not (streams as Dictionary).has("tag"):
+		return
+	if _ui_voice == null:
+		_ui_voice = AudioStreamPlayer.new()
+		_ui_voice.bus = "Master"
+		add_child(_ui_voice)
+	_ui_voice.stream = (streams as Dictionary)["tag"]
+	_ui_voice.pitch_scale = pitch
+	_ui_voice.volume_db = -10.0
+	_ui_voice.play()
+
+
+func _pause_items() -> Array:
+	var can_save := not _is_tutorial()
+	return [
+		{"id": "resume", "label": "RESUME", "enabled": true},
+		{"id": "save", "label": "SAVE GAME", "enabled": can_save},
+		{"id": "controls", "label": "CONTROLS & SETTINGS", "enabled": true},
+		{"id": "armory", "label": "ARMORY & POWERS", "enabled": true},
+		{"id": "menu", "label": "QUIT TO MAIN MENU", "enabled": true},
+		{"id": "quit", "label": "QUIT GAME", "enabled": true},
+	]
+
+
+func _input_pause(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo:
+		var k := (event as InputEventKey).keycode
+		_mark_input_handled()
+		if k == KEY_ESCAPE or k == KEY_BACKSPACE:
+			if _pause_view != "main":
+				_pause_view = "main"
+			elif k == KEY_ESCAPE:
+				set_pause_open(false)
+			queue_redraw()
+			return
+		if _pause_view != "main":
+			return
+		var items := _pause_items()
+		if k == KEY_UP or k == KEY_W:
+			_pause_move(-1, items)
+			_pause_click(1.3)
+		elif k == KEY_DOWN or k == KEY_S:
+			_pause_move(1, items)
+			_pause_click(1.3)
+		elif k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
+			_activate_pause_item()
+		elif k == KEY_TAB or k == KEY_B:
+			_pause_open = false
+			set_menu_open(true, 2)
+		queue_redraw()
+		return
+	_input_pointer(event)
+	# The selection follows the mouse only when it actually moves over an item.
+	if event is InputEventMouseMotion and _pause_mouse_anchor.x > -9000.0:
+		if (event as InputEventMouseMotion).position.distance_to(_pause_mouse_anchor) < 6.0:
+			return
+		_pause_mouse_anchor = Vector2(-9999.0, -9999.0)
+	if event is InputEventMouseMotion and _hover_zone.begins_with("pause_") and _hover_zone != "pause_back":
+		var hi := int(_hover_zone.trim_prefix("pause_"))
+		var items := _pause_items()
+		if hi >= 0 and hi < items.size() and bool((items[hi] as Dictionary).get("enabled", true)) and hi != _pause_index:
+			_pause_index = hi
+			_pause_confirm = ""
+			queue_redraw()
+
+
+func _pause_move(step: int, items: Array) -> void:
+	_pause_confirm = ""
+	for i in items.size():
+		_pause_index = posmod(_pause_index + step, items.size())
+		if bool((items[_pause_index] as Dictionary).get("enabled", true)):
+			break
+
+
+func _activate_pause_item() -> void:
+	var items := _pause_items()
+	if _pause_index < 0 or _pause_index >= items.size():
+		return
+	var it: Dictionary = items[_pause_index]
+	if not bool(it.get("enabled", true)):
+		return
+	var id := str(it["id"])
+	if id != _pause_confirm:
+		_pause_confirm = ""
+	match id:
+		"resume":
+			set_pause_open(false)
+		"save":
+			var ok := match_node != null and match_node.has_method("quick_save") and bool(match_node.call("quick_save"))
+			_pause_note = "GAME SAVED" if ok else "CAN'T SAVE RIGHT NOW"
+			_pause_note_t = 2.4
+			if ok:
+				show_save_notification("GAME SAVED")
+		"controls":
+			_pause_view = "controls"
+		"armory":
+			_pause_open = false
+			set_menu_open(true, 2)
+		"menu":
+			_to_main_menu()
+		"quit":
+			if _pause_confirm != "quit":
+				_pause_confirm = "quit"
+			elif match_node and match_node.has_method("quit_game"):
+				match_node.call("quit_game")
+			else:
+				get_tree().quit()
+	_pause_click()
+	queue_redraw()
+
+
+func _pause_step_setting(key: String, delta_v: float) -> void:
+	var st := _SaveManager.get_settings()
+	match key:
+		"mouse_sens":
+			st["mouse_sens"] = snappedf(clampf(float(st.get("mouse_sens", 1.0)) + delta_v, 0.40, 2.20), 0.05)
+		"master_volume":
+			st["master_volume"] = snappedf(clampf(float(st.get("master_volume", 0.85)) + delta_v, 0.0, 1.0), 0.05)
+		"base_fov":
+			st["base_fov"] = clampf(float(st.get("base_fov", 70.0)) + delta_v, 60.0, 90.0)
+		"invert_y":
+			st["invert_y"] = not bool(st.get("invert_y", false))
+	st = _SaveManager.save_settings(st)
+	if player and player.has_method("apply_player_settings"):
+		player.call("apply_player_settings", st)
+	_pause_click(1.15)
+	queue_redraw()
+
+
+func _pause_subtitle() -> String:
+	if _is_story():
+		var st: Dictionary = match_node.call("get_story_status") if match_node and match_node.has_method("get_story_status") else {}
+		return str(st.get("title", "STORY MODE"))
+	if _is_tutorial():
+		return "TRAINING BAY"
+	var env_spec := _RunConfig.get_env_spec(str(match_node.get("current_env")) if match_node else "dockyard")
+	return "WAVE %02d  ·  %s" % [int(match_node.get("wave")) if match_node else 1, str(env_spec.get("name", ""))]
+
+
+func _draw_pause() -> void:
+	var w := size.x
+	var h := size.y
+	draw_rect(Rect2(Vector2.ZERO, size), K.alpha(Color(0.004, 0.010, 0.026), 0.78))
+	if _pause_view == "controls":
+		_draw_pause_controls(w, h)
+		return
+	var cx := w * 0.5
+	var items := _pause_items()
+	var row_h := 40.0
+	var list_w := 340.0
+	var top := h * 0.5 - (float(items.size()) * row_h) * 0.5 + 24.0
+	var title := "PAUSED"
+	K.text_shadow(self, K.display(), Vector2(cx - K.text_w(K.display(), title, 34) * 0.5, top - 64.0), title, 34, K.BONE)
+	var sub := _pause_subtitle()
+	K.text(self, K.tracked(), Vector2(cx - K.text_w(K.tracked(), sub, 10) * 0.5, top - 38.0), sub, 10, K.alpha(K.CHRONO, 0.85))
+	for i in items.size():
+		var it: Dictionary = items[i]
+		var r := Rect2(cx - list_w * 0.5, top + float(i) * row_h, list_w, row_h - 6.0)
+		var zid := "pause_%d" % i
+		var sel := _pause_index == i
+		var en := bool(it.get("enabled", true))
+		var label := str(it["label"])
+		if str(it["id"]) == "quit" and _pause_confirm == "quit":
+			label = "QUIT GAME  ·  PRESS AGAIN"
+		var col := K.BONE if en else K.FAINT
+		if sel and en:
+			K.plate(self, r, K.alpha(K.INK_3, 0.92), K.alpha(K.SIGNAL if str(it["id"]) == "quit" and _pause_confirm == "quit" else K.CHRONO, 0.75), 6.0, 1.0)
+			draw_rect(Rect2(r.position.x, r.position.y + 6.0, 3.0, r.size.y - 12.0), K.CHRONO)
+		else:
+			K.plate(self, r, K.alpha(K.INK_2, 0.70), K.alpha(K.LINE, 0.6), 6.0, 1.0)
+		K.text(self, K.tracked(), Vector2(r.position.x, r.position.y + 22.0), label, 12, col if not sel else K.BONE, HORIZONTAL_ALIGNMENT_CENTER, r.size.x)
+		_click_zones.append({"id": zid, "kind": "pause_item", "index": i, "rect": r})
+	var by := top + float(items.size()) * row_h + 22.0
+	if _pause_note_t > 0.0 and not _pause_note.is_empty():
+		K.text(self, K.tracked(), Vector2(cx - 200.0, by), _pause_note, 10, K.alpha(K.OK if _pause_note == "GAME SAVED" else K.SIGNAL, clampf(_pause_note_t, 0.0, 1.0)), HORIZONTAL_ALIGNMENT_CENTER, 400.0)
+	K.key_row(self, cx, h - 34.0, [["↑↓", "SELECT"], ["ENTER", "CONFIRM"], ["ESC", "RESUME"]], K.BONE, K.DIM, 10)
+
+
+func _draw_pause_controls(w: float, h: float) -> void:
+	var title := "CONTROLS & SETTINGS"
+	var col_gap := 60.0
+	var left_w := 420.0
+	var right_w := 380.0
+	var x0 := w * 0.5 - (left_w + col_gap + right_w) * 0.5
+	var y0 := maxf(70.0, h * 0.5 - 220.0)
+	K.text_shadow(self, K.display(), Vector2(x0, y0), title, 26, K.BONE)
+	var y := y0 + 40.0
+	for r in K.CONTROL_ROWS:
+		var kw := K.keycap(self, Vector2(x0, y), str(r[0]), 9, K.BONE)
+		K.text(self, K.tracked(), Vector2(x0 + maxf(kw, 92.0) + 14.0, y), str(r[1]), 10, K.DIM)
+		y += 21.0
+	var rx := x0 + left_w + col_gap
+	K.section(self, Vector2(rx, y0 + 26.0), right_w, "", "SETTINGS")
+	var st := _SaveManager.get_settings()
+	var rows := [
+		["mouse_sens", "MOUSE SENSITIVITY", "%.2fx" % float(st.get("mouse_sens", 1.0)), 0.10],
+		["master_volume", "MASTER VOLUME", "%d%%" % int(round(float(st.get("master_volume", 0.85)) * 100.0)), 0.10],
+		["base_fov", "FIELD OF VIEW", "%d°" % int(round(float(st.get("base_fov", 70.0)))), 5.0],
+		["invert_y", "INVERT Y-AXIS", "ON" if bool(st.get("invert_y", false)) else "OFF", 1.0],
+	]
+	var sy := y0 + 48.0
+	for i in rows.size():
+		var row: Array = rows[i]
+		K.text(self, K.tracked(), Vector2(rx, sy + 16.0), str(row[1]), 10, K.DIM)
+		var rm := Rect2(rx + 218.0, sy, 32.0, 24.0)
+		var rp := Rect2(rx + 344.0, sy, 32.0, 24.0)
+		var hm := _hover_zone == "pset_m_%d" % i
+		var hp := _hover_zone == "pset_p_%d" % i
+		K.plate(self, rm, K.alpha(K.INK_3 if hm else K.INK_2, 0.92), K.alpha(K.BONE if hm else K.LINE, 1.0), 4.0, 1.0)
+		K.plate(self, rp, K.alpha(K.INK_3 if hp else K.INK_2, 0.92), K.alpha(K.BONE if hp else K.LINE, 1.0), 4.0, 1.0)
+		K.text(self, K.mono(), Vector2(rm.position.x, sy + 17.0), "-", 14, K.BONE, HORIZONTAL_ALIGNMENT_CENTER, rm.size.x)
+		K.text(self, K.mono(), Vector2(rp.position.x, sy + 17.0), "+", 14, K.BONE, HORIZONTAL_ALIGNMENT_CENTER, rp.size.x)
+		K.text(self, K.mono(), Vector2(rx + 252.0, sy + 16.0), str(row[2]), 12, K.BONE, HORIZONTAL_ALIGNMENT_CENTER, 90.0)
+		_click_zones.append({"id": "pset_m_%d" % i, "kind": "pause_setting", "key": str(row[0]), "delta": -float(row[3]), "rect": rm})
+		_click_zones.append({"id": "pset_p_%d" % i, "kind": "pause_setting", "key": str(row[0]), "delta": float(row[3]), "rect": rp})
+		sy += 32.0
+	var back := Rect2(rx, sy + 24.0, 120.0, 30.0)
+	var hb := _hover_zone == "pause_back"
+	K.plate(self, back, K.alpha(K.INK_3 if hb else K.INK_2, 0.92), K.alpha(K.CHRONO if hb else K.LINE, 1.0), 5.0, 1.0)
+	K.text(self, K.tracked(), Vector2(back.position.x, back.position.y + 19.0), "BACK", 11, K.BONE, HORIZONTAL_ALIGNMENT_CENTER, back.size.x)
+	_click_zones.append({"id": "pause_back", "kind": "pause_back", "rect": back})
+	K.key_row(self, w * 0.5, h - 34.0, [["ESC", "BACK"]], K.BONE, K.DIM, 10)

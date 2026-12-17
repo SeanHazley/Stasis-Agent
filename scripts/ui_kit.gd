@@ -21,6 +21,16 @@ const CHRONO := Color(0.46, 0.90, 1.00)
 const GEL := Color(0.42, 0.98, 0.80)
 const OK := Color(0.52, 0.94, 0.66)
 
+## Keyboard / mouse reference shared by the main menu and the pause menu.
+const CONTROL_ROWS: Array = [
+	["WASD", "MOVE"], ["SHIFT", "SPRINT"], ["C", "CROUCH  ·  SILENT MOVEMENT"],
+	["LMB", "FIRE"], ["RMB", "AIM"], ["R", "RELOAD"], ["MMB", "SWAP SHOULDER"],
+	["E", "MELEE / TAKEDOWN  ·  PICK UP GUN"], ["Q", "TAKE / LEAVE COVER"],
+	["SPACE", "TIME LEAP  —  STOP TIME, THEN DIVE"], ["X", "DEAD-EYE FOCUS (HOLD)"],
+	["ALT", "MARK TARGET"], ["CTRL", "EXECUTE MARKED TARGETS"],
+	["1–2 / WHEEL", "SWITCH GUN"], ["TAB / B", "ARMORY & POWERS"], ["F5", "QUICK SAVE"], ["ESC", "PAUSE"],
+]
+
 const _DISPLAY_FONT_PATH := "res://assets/fonts/Oxanium-SemiBold.ttf"
 const _MONO_FONT_PATH := "res://assets/fonts/ShareTechMono-Regular.ttf"
 

@@ -1935,7 +1935,7 @@ static func _get_cone_shader() -> Shader:
 	_cone_shader = Shader.new()
 	_cone_shader.code = """
 shader_type spatial;
-render_mode blend_add, depth_draw_never, cull_disabled, unshaded;
+render_mode blend_add, depth_draw_never, cull_disabled, unshaded, fog_disabled;
 
 uniform vec4 cone_color : source_color = vec4(1.0, 0.82, 0.56, 1.0);
 uniform float half_height = 2.1;

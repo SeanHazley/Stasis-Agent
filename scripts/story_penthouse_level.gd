@@ -1,10 +1,12 @@
 class_name StoryPenthouseLevel
 extends RefCounted
 
-## Mission 01 ("THE PENTHOUSE JOB"):
-## Nocturne infiltrates an opulent high-rise gala in the Upper Spires at midnight,
-## fights through Syndicate security across the Grand Ballroom and Velvet Gallery,
-## steals the Vault Ledger from the Host's Study, and exfiltrates via the Skybridge Helipad.
+## Mission 01 ("PENTHOUSE"):
+## Nocturne infiltrates an opulent high-rise gala in the Upper Spires at midnight and climbs
+## the tower floor by floor: sky garden and Grand Ballroom on the gala level, the grand
+## staircase up to the Velvet Gallery, a service stairwell up to the Conservatory (whose
+## side mezzanines are a second layer of walkways), and a last stairwell up to the Host's
+## Study. He steals the Vault Ledger and exfiltrates across the Skybridge to the helipad.
 
 const _TexGen := preload("res://scripts/tex_gen.gd")
 const _PropUtil := preload("res://scripts/prop_util.gd")
@@ -12,7 +14,18 @@ const _PropUtil := preload("res://scripts/prop_util.gd")
 const FLOOR_H := 0.45 # Raised elevation for Host's Study & Skybridge Helipad
 
 
-const LAYOUT_VERSION := 2
+const LAYOUT_VERSION := 3
+## Floor-by-floor stacking. Each zone is built in its own local coordinates and then lifted
+## one storey (STOREY) and pushed north by one stairwell's run (STAIR_RUN).
+const STOREY := 4.5
+const STAIR_RUN := 12.0
+const STAIR_W := 9.0
+## Conservatory side mezzanine walkway height (top surface, zone-local).
+const MEZZ_Y := 5.375
+const GALLERY_OFF := Vector3(0.0, STOREY, -STAIR_RUN)
+const CONSERV_OFF := Vector3(0.0, STOREY * 2.0, -STAIR_RUN * 2.0)
+## The north wing was already shifted by STUDY_SHIFT; this is the extra lift on top of that.
+const NORTH_OFF := Vector3(0.0, STOREY * 3.0, -STAIR_RUN * 3.0)
 const STUDY_SHIFT := -44.0 # The Host's Study, Skybridge & Helipad sit beyond the new Conservatory
 
 
@@ -29,20 +42,37 @@ static func build(root: Node3D) -> Dictionary:
 	_build_sky_dock_and_garden(level, mats, lamps)
 	_build_arrival_terrace(level, mats)
 	_build_grand_ballroom(level, mats, lamps)
-	_build_velvet_gallery(level, mats, lamps)
-	_build_conservatory(level, mats, lamps)
-	var study_root := Node3D.new()
-	study_root.name = "NorthWing"
-	study_root.position = Vector3(0.0, 0.0, STUDY_SHIFT)
-	level.add_child(study_root)
+	# Second floor: the Velvet Gallery, up the grand staircase.
+	_build_stairwell(level, -4.0, 0.0, mats, lamps, "GrandStaircase", true)
+	var li := lamps.size()
+	var gallery := _zone(level, "GalleryFloor", GALLERY_OFF)
+	_build_velvet_gallery(gallery, mats, lamps)
+	_build_zone_south_wall(gallery, -4.45, 12.0, 8.2, mats)
+	_offset_lamps(lamps, li, GALLERY_OFF)
+	# Third floor: the Conservatory, up the service stairwell.
+	_build_stairwell(level, -46.0 + GALLERY_OFF.z, GALLERY_OFF.y, mats, lamps, "ServiceStair", false)
+	li = lamps.size()
+	var conserv := _zone(level, "ConservatoryFloor", CONSERV_OFF)
+	_build_conservatory(conserv, mats, lamps)
+	_build_zone_south_wall(conserv, -46.3, 12.0, 8.2, mats)
+	_build_conservatory_mezzanine_stairs(conserv, mats)
+	_offset_lamps(lamps, li, CONSERV_OFF)
+	# Fourth floor: the Host's Study, Skybridge and helipad.
+	_build_stairwell(level, -90.0 + CONSERV_OFF.z, CONSERV_OFF.y, mats, lamps, "StudyStair", false)
+	li = lamps.size()
+	var north_off := Vector3(0.0, NORTH_OFF.y, STUDY_SHIFT + NORTH_OFF.z)
+	var study_root := _zone(level, "NorthWing", north_off)
 	var study_info := _build_hosts_study(study_root, mats, lamps)
+	_build_zone_south_wall(study_root, -46.45, 14.0, FLOOR_H + 8.8, mats)
 	_build_skybridge_and_helipad(study_root, mats, lamps)
+	_offset_lamps(lamps, li, north_off)
+	_build_tower_podium(level, mats)
 
 	var fh := FLOOR_H + 0.1
 	var spawn_pos := Vector3(0.0, 0.1, 124.0)
 	var ballroom_entry := Vector3(0.0, 0.1, 43.0)
-	var ledger_pos: Vector3 = (study_info["ledger_pos"] as Vector3) + Vector3(0.0, 0.0, STUDY_SHIFT)
-	var goal_pos := Vector3(0.0, fh, -98.0 + STUDY_SHIFT)
+	var ledger_pos: Vector3 = (study_info["ledger_pos"] as Vector3) + Vector3(0.0, 0.0, STUDY_SHIFT) + NORTH_OFF
+	var goal_pos := Vector3(0.0, fh, -98.0 + STUDY_SHIFT) + NORTH_OFF
 
 	# Encounters are no longer "everyone at once". Each one has:
 	#  posted  - guards already on station (patrolling / idling, unaware) once the room is primed
@@ -99,17 +129,17 @@ static func build(root: Node3D) -> Dictionary:
 				{"pos": Vector3(0.0, 0.1, 6.0), "kind": "breacher", "look": Vector3(0.0, 0.1, 30.0),
 					"patrol": [Vector3(0.0, 0.1, 6.0), Vector3(0.0, 0.1, 15.0)]},
 			],
-			"entries": [Vector3(-14.0, 0.1, -2.4), Vector3(14.0, 0.1, -2.4), Vector3(0.0, 0.1, -11.0)],
+			"entries": [Vector3(-14.0, 0.1, -2.4), Vector3(14.0, 0.1, -2.4), Vector3(0.0, STOREY * 0.5 + 0.1, -10.0)],
 			"waves": [
 				{"after": 4.0, "max_alive": 5, "units": ["rifleman", "breacher"]},
 				{"after": 12.0, "max_alive": 4, "units": ["marksman", "rifleman"]},
 				{"after": 22.0, "max_alive": 3, "units": ["grenadier", "rifleman"]},
 			],
 		},
-		{
+		_shift_enc({
 			"id": "gallery",
 			"prime_z": 24.0,
-			"room_z": -5.0,
+			"room_z": -14.0,
 			"diff": 3,
 			"posted": [
 				{"pos": Vector3(-3.6, 0.1, -19.5), "kind": "rifleman", "look": Vector3(0.0, 0.1, -4.0)},
@@ -117,17 +147,19 @@ static func build(root: Node3D) -> Dictionary:
 				{"pos": Vector3(9.4, 0.1, -16.0), "kind": "rifleman", "look": Vector3(0.0, 0.1, -10.0),
 					"patrol": [Vector3(9.4, 0.1, -16.0), Vector3(9.4, 0.1, -40.0)]},
 				{"pos": Vector3(-6.0, 0.1, -40.5), "kind": "grenadier", "look": Vector3(0.0, 0.1, -10.0)},
+				# Sentry on the grand staircase landing, watching the flight below.
+				{"pos": Vector3(2.8, -STOREY * 0.5 + 0.1, 2.0), "kind": "rifleman", "look": Vector3(-4.0, -STOREY * 0.5 + 0.1, 2.0)},
 			],
-			"entries": [Vector3(-10.8, 0.1, -26.0), Vector3(10.8, 0.1, -26.0), Vector3(0.0, 0.1, -53.0)],
+			"entries": [Vector3(-10.8, 0.1, -26.0), Vector3(10.8, 0.1, -26.0), Vector3(0.0, STOREY * 0.5 + 0.1, -52.0)],
 			"waves": [
 				{"after": 4.0, "max_alive": 4, "units": ["breacher", "rifleman"]},
 				{"after": 13.0, "max_alive": 3, "units": ["marksman", "grenadier"]},
 			],
-		},
-		{
+		}, GALLERY_OFF),
+		_shift_enc({
 			"id": "conservatory",
-			"prime_z": -15.0,
-			"room_z": -47.0,
+			"prime_z": -27.0,
+			"room_z": -71.0,
 			"diff": 3,
 			"posted": [
 				{"pos": Vector3(-7.6, 0.1, -57.0), "kind": "rifleman", "look": Vector3(0.0, 0.1, -46.0),
@@ -135,20 +167,27 @@ static func build(root: Node3D) -> Dictionary:
 				{"pos": Vector3(7.6, 0.1, -79.0), "kind": "rifleman", "look": Vector3(0.0, 0.1, -46.0),
 					"patrol": [Vector3(7.6, 0.1, -79.0), Vector3(7.6, 0.1, -57.0)]},
 				{"pos": Vector3(2.6, 0.1, -55.5), "kind": "rifleman", "look": Vector3(0.0, 0.1, -40.0)},
-				{"pos": Vector3(-11.6, 0.1, -68.0), "kind": "breacher", "look": Vector3(0.0, 0.1, -68.0)},
-				{"pos": Vector3(11.8, 0.1, -86.0), "kind": "marksman", "look": Vector3(0.0, 0.1, -50.0)},
+				{"pos": Vector3(-11.6, 0.1, -66.0), "kind": "breacher", "look": Vector3(0.0, 0.1, -66.0)},
+				{"pos": Vector3(10.2, 0.1, -88.0), "kind": "marksman", "look": Vector3(0.0, 0.1, -50.0)},
+				# Second layer: the side mezzanines overlooking the koi pond.
+				{"pos": Vector3(-16.8, MEZZ_Y + 0.1, -62.0), "kind": "marksman", "look": Vector3(0.0, 0.1, -60.0),
+					"patrol": [Vector3(-16.8, MEZZ_Y + 0.1, -52.0), Vector3(-16.8, MEZZ_Y + 0.1, -84.0)]},
+				{"pos": Vector3(16.8, MEZZ_Y + 0.1, -80.0), "kind": "rifleman", "look": Vector3(0.0, 0.1, -70.0),
+					"patrol": [Vector3(16.8, MEZZ_Y + 0.1, -80.0), Vector3(16.8, MEZZ_Y + 0.1, -56.0)]},
+				# Service-stair landing sentry.
+				{"pos": Vector3(-2.6, -STOREY * 0.5 + 0.1, -40.0), "kind": "rifleman", "look": Vector3(3.0, -STOREY * 0.5 + 0.1, -40.0)},
 			],
-			"entries": [Vector3(-16.0, 0.1, -88.4), Vector3(16.0, 0.1, -88.4), Vector3(-16.0, 0.1, -47.6), Vector3(16.0, 0.1, -47.6), Vector3(0.0, fh, -97.0)],
+			"entries": [Vector3(-16.0, 0.1, -88.4), Vector3(16.0, 0.1, -88.4), Vector3(-16.0, 0.1, -47.6), Vector3(16.0, 0.1, -47.6), Vector3(0.0, fh, -97.0) + NORTH_OFF - CONSERV_OFF],
 			"waves": [
 				{"after": 4.0, "max_alive": 5, "units": ["rifleman", "breacher"]},
 				{"after": 12.0, "max_alive": 4, "units": ["rifleman", "marksman"]},
 				{"after": 22.0, "max_alive": 3, "units": ["juggernaut"]},
 			],
-		},
-		{
+		}, CONSERV_OFF),
+		_shift_enc({
 			"id": "study",
-			"prime_z": -60.0,
-			"room_z": -91.0,
+			"prime_z": -96.0,
+			"room_z": -127.0,
 			"diff": 4,
 			"posted": [
 				{"pos": Vector3(-5.4, fh, -99.0), "kind": "rifleman", "look": Vector3(0.0, fh, -88.0)},
@@ -156,14 +195,16 @@ static func build(root: Node3D) -> Dictionary:
 					"patrol": [Vector3(5.4, fh, -99.0), Vector3(10.0, fh, -105.0)]},
 				{"pos": Vector3(-4.5, fh, -111.0), "kind": "marksman", "look": Vector3(0.0, fh, -90.0)},
 				{"pos": Vector3(3.2, fh, -105.5), "kind": "juggernaut", "look": Vector3(0.0, fh, -90.0)},
+				# Study-stair landing sentry, back turned to the climb.
+				{"pos": Vector3(2.4, 0.1 - STOREY * 0.5, -84.0), "kind": "rifleman", "look": Vector3(2.4, 0.1 - STOREY * 0.5, -92.0)},
 			],
 			"entries": [Vector3(-12.2, fh, -101.5), Vector3(12.2, fh, -101.5), Vector3(-12.2, fh, -110.5), Vector3(12.2, fh, -110.5)],
 			"waves": [
 				{"after": 5.0, "max_alive": 4, "units": ["rifleman", "breacher"]},
 				{"after": 15.0, "max_alive": 3, "units": ["rifleman", "rifleman"]},
 			],
-		},
-		{
+		}, NORTH_OFF),
+		_shift_enc({
 			"id": "exfil",
 			"manual": true, # Triggered explicitly when Nocturne steals the Ledger
 			"prime_z": -9999.0,
@@ -181,7 +222,7 @@ static func build(root: Node3D) -> Dictionary:
 				{"after": 11.0, "max_alive": 4, "units": ["marksman", "grenadier"]},
 				{"after": 20.0, "max_alive": 3, "units": ["juggernaut", "rifleman"]},
 			],
-		},
+		}, NORTH_OFF),
 	]
 
 	# Doorways between zones, south to north. Reinforcements route through these
@@ -189,26 +230,27 @@ static func build(root: Node3D) -> Dictionary:
 	var portals: Array[Dictionary] = [
 		{"pos": Vector3(0.0, 0.1, 72.0), "width": 10.0},
 		{"pos": Vector3(0.0, 0.1, 44.0), "width": 7.0},
-		{"pos": Vector3(0.0, 0.1, -4.0), "width": 9.0},
-		{"pos": Vector3(0.0, 0.1, -46.0), "width": 8.0},
-		{"pos": Vector3(0.0, 0.1, -90.5), "width": 8.0},
-		{"pos": Vector3(0.0, fh, -120.0), "width": 7.0},
-		{"pos": Vector3(0.0, fh, -132.0), "width": 8.5},
+		{"pos": Vector3(0.0, 0.1, -4.0), "width": 8.0},
+		{"pos": Vector3(0.0, 0.1, -46.0) + GALLERY_OFF, "width": 8.0},
+		{"pos": Vector3(0.0, 0.1, -90.5) + CONSERV_OFF, "width": 8.0},
+		{"pos": Vector3(0.0, fh, -120.0) + NORTH_OFF, "width": 7.0},
+		{"pos": Vector3(0.0, fh, -132.0) + NORTH_OFF, "width": 8.5},
 	]
 
 	var pickups: Array[Dictionary] = [
-		{"pos": Vector3(-14.2, 0.0, 8.0), "weapon_id": "smg", "label": "VX-9 SUPPRESSED SMG"},
-		{"pos": Vector3(8.8, 0.0, -24.0), "weapon_id": "magnum", "label": "BLACKHAWK .50 MAGNUM"},
-		{"pos": Vector3(-11.0, 0.0, -78.5), "weapon_id": "shotgun", "label": "GALA-12 PUMP SHOTGUN"},
+		{"pos": Vector3(-14.2, 0.0, 8.0), "weapon_id": "smg", "label": "VX-9 SMG"},
+		{"pos": Vector3(8.8, 0.0, -24.0) + GALLERY_OFF, "weapon_id": "magnum", "label": "BLACKHAWK .50 MAGNUM"},
+		{"pos": Vector3(-8.0, 0.0, -86.0) + CONSERV_OFF, "weapon_id": "shotgun", "label": "GALA-12 PUMP SHOTGUN"},
 	]
 
 	var gel_caches: Array[Vector3] = [
 		Vector3(11.0, 0.05, 117.0),
 		Vector3(-9.5, 0.05, 29.0),
 		Vector3(10.5, 0.05, 14.0),
-		Vector3(-7.5, 0.05, -24.0),
-		Vector3(-11.5, 0.05, -58.0),
-		Vector3(8.0, fh - 0.05, -103.0),
+		Vector3(-7.5, 0.05, -24.0) + GALLERY_OFF,
+		Vector3(-11.5, 0.05, -58.0) + CONSERV_OFF,
+		Vector3(16.8, MEZZ_Y + 0.05, -88.0) + CONSERV_OFF,
+		Vector3(8.0, fh - 0.05, -103.0) + NORTH_OFF,
 	]
 
 	return {
@@ -226,7 +268,7 @@ static func build(root: Node3D) -> Dictionary:
 		"door_lamps": lamps,
 		"pickups": pickups,
 		"gel_caches": gel_caches,
-		"bounds": Rect2(-21.5, -156.0, 43.0, 294.0),
+		"bounds": Rect2(-21.5, -192.0, 43.0, 330.0),
 	}
 
 
@@ -307,12 +349,20 @@ static func _build_sky_and_lighting(parent: Node3D) -> void:
 	env.ambient_light_color = Color(0.26, 0.28, 0.38)
 	env.ambient_light_energy = 0.72
 	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_light_color = Color(0.11, 0.12, 0.18)
-	env.fog_density = 0.0042
+	env.fog_density = 0.003
+	env.fog_sky_affect = 0.4
 	env.glow_enabled = true
-	env.glow_intensity = 0.45
-	env.glow_bloom = 0.15
+	env.glow_intensity = 0.42
+	env.glow_bloom = 0.08
+	env.glow_hdr_threshold = 1.05
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 1.08
+	env.tonemap_white = 5.0
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.1
+	env.adjustment_saturation = 1.08
 	var we := WorldEnvironment.new()
 	we.name = "PenthouseEnvironment"
 	we.environment = env
@@ -324,7 +374,15 @@ static func _build_sky_and_lighting(parent: Node3D) -> void:
 	moon.light_color = Color(0.72, 0.80, 1.0)
 	moon.light_energy = 1.15
 	moon.shadow_enabled = true
-	moon.shadow_bias = 0.04
+	moon.shadow_bias = 0.025
+	moon.shadow_normal_bias = 0.9
+	moon.shadow_blur = 0.75
+	moon.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	moon.directional_shadow_max_distance = 90.0
+	moon.directional_shadow_split_1 = 0.07
+	moon.directional_shadow_split_2 = 0.18
+	moon.directional_shadow_split_3 = 0.42
+	moon.directional_shadow_blend_splits = true
 	moon.rotation_degrees = Vector3(-46.0, 28.0, 0.0)
 	parent.add_child(moon)
 
@@ -603,8 +661,8 @@ static func _build_hosts_study(parent: Node3D, mats: Dictionary, lamps: Array[Di
 
 	# Hidden library doors between the bookcases (the Host's private guard comes through these)
 	for dz in [-57.5, -66.5]:
-		_service_door(grp, Vector3(-13.53, FLOOR_H, dz), Vector3(1.0, 0.0, 0.0), mats, lamps, STUDY_SHIFT)
-		_service_door(grp, Vector3(13.53, FLOOR_H, dz), Vector3(-1.0, 0.0, 0.0), mats, lamps, STUDY_SHIFT)
+		_service_door(grp, Vector3(-13.53, FLOOR_H, dz), Vector3(1.0, 0.0, 0.0), mats, lamps)
+		_service_door(grp, Vector3(13.53, FLOOR_H, dz), Vector3(-1.0, 0.0, 0.0), mats, lamps)
 
 	# Study Columns & Low Marble Cover Credenzas
 	for sx in [-7.6, 7.6]:
@@ -702,8 +760,8 @@ static func _build_skybridge_and_helipad(parent: Node3D, mats: Dictionary, lamps
 		_vis_sphere(grp, 0.16, bp + Vector3(0.0, 0.32, 0.0), mats["cyan_glow"] if bi % 2 == 0 else mats["gold_glow"])
 
 	# Stair-heads at the far corners: the Syndicate's exfil-response squads come up here
-	_build_stair_head(grp, pad_c + Vector3(-9.3, 0.0, -8.0), Vector3(0.0, 0.0, 1.0), mats, lamps, STUDY_SHIFT)
-	_build_stair_head(grp, pad_c + Vector3(9.3, 0.0, -8.0), Vector3(0.0, 0.0, 1.0), mats, lamps, STUDY_SHIFT)
+	_build_stair_head(grp, pad_c + Vector3(-9.3, 0.0, -8.0), Vector3(0.0, 0.0, 1.0), mats, lamps)
+	_build_stair_head(grp, pad_c + Vector3(9.3, 0.0, -8.0), Vector3(0.0, 0.0, 1.0), mats, lamps)
 
 	# Tactical low cover crates/barriers on Helipad flanks
 	_solid_box(grp, Vector3(3.0, 1.12, 1.0), pad_c + Vector3(-6.2, 0.56, 4.5), mats["steel"])
@@ -729,12 +787,13 @@ static func _build_tower_mass(parent: Node3D, mats: Dictionary) -> void:
 	grp.name = "SpireTowerMass"
 	parent.add_child(grp)
 	# The tower the gala sits on, dropping away into the city below the balustrades.
-	_vis_box(grp, Vector3(32.0, 84.0, 262.0), Vector3(0.0, -43.0, 6.0), mats["spire_body"])
+	_vis_box(grp, Vector3(32.0, 84.0, 296.0), Vector3(0.0, -43.0, -11.0), mats["spire_body"])
 	for band_y in [-6.0, -14.0, -22.0, -34.0, -48.0]:
-		_vis_box(grp, Vector3(32.4, 0.5, 262.4), Vector3(0.0, band_y, 6.0), mats["gold_glow"] if int(band_y) % 4 == 2 else mats["cyan_glow"])
-	# Separate helipad pylon across the skybridge gap.
-	_vis_box(grp, Vector3(18.0, 84.0, 18.0), Vector3(0.0, -43.0, -142.0), mats["spire_body"])
-	_vis_box(grp, Vector3(18.4, 0.5, 18.4), Vector3(0.0, -8.0, -142.0), mats["red_glow"])
+		_vis_box(grp, Vector3(32.4, 0.5, 296.4), Vector3(0.0, band_y, -11.0), mats["gold_glow"] if int(band_y) % 4 == 2 else mats["cyan_glow"])
+	# Separate helipad pylon across the skybridge gap (rises to the top-floor helipad).
+	var pad_z := -142.0 + NORTH_OFF.z
+	_vis_box(grp, Vector3(18.0, 84.0 + NORTH_OFF.y, 18.0), Vector3(0.0, -43.0 + NORTH_OFF.y * 0.5, pad_z), mats["spire_body"])
+	_vis_box(grp, Vector3(18.4, 0.5, 18.4), Vector3(0.0, -8.0 + NORTH_OFF.y, pad_z), mats["red_glow"])
 	# The gala tower crown rising above the ballroom, seen from the outdoor approach.
 	_vis_box(grp, Vector3(39.0, 30.0, 47.0), Vector3(0.0, 26.0, 20.0), mats["wall_obsidian"])
 	_vis_box(grp, Vector3(30.0, 14.0, 38.0), Vector3(0.0, 48.0, 20.0), mats["wall_obsidian"])
@@ -910,10 +969,16 @@ static func _build_conservatory(parent: Node3D, mats: Dictionary, lamps: Array[D
 	_vis_box(grp, Vector3(9.6, 0.32, 1.15), Vector3(0.0, 4.85, -90.0), mats["brass"])
 
 	# Mezzanine galleries (scenery) carried on columns that double as cover
+	# Walkable mezzanine galleries: a second layer of walkways (and sniper perches) over the pond.
 	for side_x in [-16.8, 16.8]:
-		_vis_box(grp, Vector3(5.6, 0.35, 43.0), Vector3(side_x, 5.2, -68.0), mats["dark_marble"])
-		_vis_box(grp, Vector3(0.12, 1.1, 43.0), Vector3(side_x - signf(side_x) * 2.75, 5.95, -68.0), mats["glass"])
-		_vis_box(grp, Vector3(0.18, 0.08, 43.0), Vector3(side_x - signf(side_x) * 2.75, 6.52, -68.0), mats["brass"])
+		var sgn: float = signf(side_x)
+		_solid_box(grp, Vector3(5.86, 0.35, 43.0), Vector3(sgn * 16.93, MEZZ_Y - 0.175, -68.0), mats["dark_marble"])
+		var rail_x: float = side_x - sgn * 2.75
+		for seg in [[-46.8, -71.0], [-74.0, -89.6]]:
+			var za: float = seg[0]
+			var zb: float = seg[1]
+			_solid_box(grp, Vector3(0.12, 1.1, za - zb), Vector3(rail_x, MEZZ_Y + 0.55, (za + zb) * 0.5), mats["glass"])
+			_vis_box(grp, Vector3(0.18, 0.08, za - zb), Vector3(rail_x, MEZZ_Y + 1.14, (za + zb) * 0.5), mats["brass"])
 		for cz in [-52.0, -61.0, -75.0, -84.0]:
 			_solid_cyl(grp, 0.42, 0.46, 5.2, Vector3(side_x - signf(side_x) * 2.4, 2.6, cz), mats["ivory_marble"], 24)
 			if cz == -61.0 or cz == -84.0:
@@ -936,7 +1001,7 @@ static func _build_conservatory(parent: Node3D, mats: Dictionary, lamps: Array[D
 
 	# Long flower beds along the flanks (waist-high cover lanes)
 	for sx in [-11.0, 11.0]:
-		for bz in [-61.0, -75.0]:
+		for bz in [-61.0, -71.0]:
 			_solid_box(grp, Vector3(1.3, 1.05, 5.6), Vector3(sx, 0.525, bz), mats["ivory_marble"])
 			_vis_box(grp, Vector3(1.1, 0.4, 5.3), Vector3(sx, 1.2, bz), mats["greenery"])
 
@@ -947,8 +1012,8 @@ static func _build_conservatory(parent: Node3D, mats: Dictionary, lamps: Array[D
 		_vis_sphere(grp, 0.28, cp + Vector3(0.0, 1.3, 0.0), mats["crimson_velvet"])
 
 	# Weapon plinth for the shotgun pickup
-	_solid_box(grp, Vector3(2.0, 0.72, 1.3), Vector3(-11.0, 0.36, -78.5), mats["wall_obsidian"])
-	_vis_box(grp, Vector3(2.1, 0.08, 1.4), Vector3(-11.0, 0.74, -78.5), mats["brass"])
+	_solid_box(grp, Vector3(2.0, 0.72, 1.3), Vector3(-8.0, 0.36, -86.0), mats["wall_obsidian"])
+	_vis_box(grp, Vector3(2.1, 0.08, 1.4), Vector3(-8.0, 0.74, -86.0), mats["brass"])
 
 	_add_omni(grp, Vector3(0.0, 9.0, -54.0), Color(0.70, 0.82, 1.0), 1.6, 22.0)
 	_add_omni(grp, Vector3(0.0, 9.0, -82.0), Color(0.70, 0.82, 1.0), 1.6, 22.0)
@@ -1035,6 +1100,178 @@ static func _build_banquet_table(parent: Node3D, pos: Vector3, mats: Dictionary)
 	_vis_cyl(parent, 1.38, 1.38, 0.06, pos + Vector3(0.0, 0.95, 0.0), mats["brass"], 28)
 	_vis_cyl(parent, 0.11, 0.14, 0.34, pos + Vector3(0.0, 1.14, 0.0), mats["brass"], 24)
 	_vis_sphere(parent, 0.14, pos + Vector3(0.0, 1.36, 0.0), mats["gold_glow"])
+
+
+## A zone node: everything built under it is lifted / shifted by `off`.
+static func _zone(parent: Node3D, nm: String, off: Vector3) -> Node3D:
+	var z := Node3D.new()
+	z.name = nm
+	z.position = off
+	parent.add_child(z)
+	return z
+
+
+## Service-door lamp positions are reported in world space; lift the ones a zone just added.
+static func _offset_lamps(lamps: Array[Dictionary], from_i: int, off: Vector3) -> void:
+	for i in range(from_i, lamps.size()):
+		lamps[i]["pos"] = (lamps[i]["pos"] as Vector3) + off
+
+
+## Encounter data is authored in the zone's own coordinates; move it onto its floor.
+static func _shift_enc(e: Dictionary, off: Vector3) -> Dictionary:
+	var posted: Array = []
+	for item in (e.get("posted", []) as Array):
+		var d := (item as Dictionary).duplicate()
+		d["pos"] = (d["pos"] as Vector3) + off
+		if d.has("look"):
+			d["look"] = (d["look"] as Vector3) + off
+		if d.has("patrol"):
+			var pts: Array = []
+			for pp in (d["patrol"] as Array):
+				pts.append((pp as Vector3) + off)
+			d["patrol"] = pts
+		posted.append(d)
+	e["posted"] = posted
+	var entries: Array = []
+	for en in (e.get("entries", []) as Array):
+		entries.append((en as Vector3) + off)
+	e["entries"] = entries
+	return e
+
+
+## An enclosed stairwell climbing one storey between floors, heading north (-z) from z0:
+## a 5 m flight, a 2 m half-landing, a second 5 m flight. Walls run down to the tower
+## podium so the climb reads as going up through the building.
+static func _build_stairwell(parent: Node3D, z0: float, y0: float, mats: Dictionary, _lamps: Array[Dictionary], nm: String, grand: bool) -> void:
+	var grp := Node3D.new()
+	grp.name = nm
+	parent.add_child(grp)
+	var hw := STAIR_W * 0.5
+	var flight := 5.0
+	var land := STAIR_RUN - flight * 2.0
+	var half := STOREY * 0.5
+	var ceil_y := y0 + STOREY + 8.5
+	var base := -1.0
+	var zc := z0 - STAIR_RUN * 0.5
+	var wall_mat: Material = mats["ivory_marble"] if grand else mats["wall_panel"]
+	var step_mat: Material = mats["ivory_marble"] if grand else mats["dark_marble"]
+	for sx in [-1.0, 1.0]:
+		_solid_box(grp, Vector3(0.6, ceil_y - base, STAIR_RUN + 0.6), Vector3(sx * (hw + 0.3), (ceil_y + base) * 0.5, zc), wall_mat)
+		# Dado rail and a warm cove light strip along each wall.
+		_vis_box(grp, Vector3(0.08, 0.12, STAIR_RUN), Vector3(sx * (hw - 0.02), y0 + STOREY + 6.8, zc), mats["gold_glow"])
+	_solid_box(grp, Vector3(STAIR_W + 1.2, 0.5, STAIR_RUN + 0.6), Vector3(0.0, ceil_y + 0.25, zc), mats["wall_obsidian"])
+	# Solid core under the stairs: no gaps to slip into.
+	if y0 > base + 0.05:
+		_solid_box(grp, Vector3(STAIR_W, y0 - base, flight), Vector3(0.0, (y0 + base) * 0.5, z0 - flight * 0.5), mats["dark_marble"])
+	_solid_box(grp, Vector3(STAIR_W, y0 + half - base, land + flight), Vector3(0.0, (y0 + half + base) * 0.5, z0 - flight - (land + flight) * 0.5), mats["dark_marble"])
+	_stair_run(grp, 0.0, STAIR_W, z0, y0, flight, half, -1.0, step_mat, mats, grand)
+	_stair_run(grp, 0.0, STAIR_W, z0 - flight - land, y0 + half, flight, half, -1.0, step_mat, mats, grand)
+	if grand:
+		_vis_box(grp, Vector3(3.2, 0.02, land), Vector3(0.0, y0 + half + 0.01, z0 - flight - land * 0.5), mats["crimson_velvet"])
+	# Handrails along both walls, following each flight.
+	for sx in [-1.0, 1.0]:
+		for fl in [[z0, y0], [z0 - flight - land, y0 + half]]:
+			var fz: float = fl[0]
+			var fy: float = fl[1]
+			var rail := _vis_box(grp, Vector3(0.07, 0.07, sqrt(flight * flight + half * half)), Vector3(sx * (hw - 0.12), fy + half * 0.5 + 0.95, fz - flight * 0.5), mats["brass"])
+			rail.rotation.x = atan2(half, flight)
+	_add_omni(grp, Vector3(0.0, y0 + half + 3.2, z0 - flight - land * 0.5), Color(1.0, 0.82, 0.54), 2.0, 14.0)
+	_add_omni(grp, Vector3(0.0, y0 + STOREY + 3.0, z0 - STAIR_RUN + 1.0), Color(1.0, 0.80, 0.52), 1.4, 10.0)
+
+
+## One straight flight of 12 steps. dir_z = -1 climbs toward -z, +1 toward +z.
+## Visual steps sit on an invisible ramp through the nosings so feet and AI glide up.
+static func _stair_run(parent: Node3D, xc: float, width: float, zs: float, ys: float, run: float, rise: float, dir_z: float, step_mat: Material, mats: Dictionary, runner: bool) -> void:
+	var n := 12
+	var r := rise / float(n)
+	var d := run / float(n)
+	for k in n:
+		var top := ys + float(k + 1) * r
+		var cz := zs + dir_z * (float(k) + 0.5) * d
+		_vis_box(parent, Vector3(width, top - ys + 0.02, d), Vector3(xc, (top + ys) * 0.5 - 0.01, cz), step_mat)
+		_vis_box(parent, Vector3(width, 0.03, 0.05), Vector3(xc, top + 0.012, zs + dir_z * (float(k) * d + 0.025)), mats["brass"])
+		if runner:
+			_vis_box(parent, Vector3(3.2, 0.02, d), Vector3(xc, top + 0.01, cz), mats["crimson_velvet"])
+	var za := zs - dir_z * d
+	var zb := zs + dir_z * float(n - 1) * d
+	var length := sqrt((zb - za) * (zb - za) + rise * rise)
+	var thick := 0.3
+	var ang := atan2(rise, absf(zb - za))
+	var sb := StaticBody3D.new()
+	sb.name = "StairRamp"
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	sb.position = Vector3(xc, ys + rise * 0.5 - thick * 0.5 * cos(ang), (za + zb) * 0.5)
+	sb.rotation.x = ang if dir_z < 0.0 else -ang
+	var cs := CollisionShape3D.new()
+	var shape := BoxShape3D.new()
+	shape.size = Vector3(width, thick, length)
+	cs.shape = shape
+	sb.add_child(cs)
+	parent.add_child(sb)
+	# The top tread is flat: give it its own collider flush with the landing.
+	var tb := StaticBody3D.new()
+	tb.name = "StairTopTread"
+	tb.collision_layer = 1
+	tb.collision_mask = 0
+	tb.position = Vector3(xc, ys + rise - thick * 0.5, zs + dir_z * (float(n) - 0.5) * d)
+	var tcs := CollisionShape3D.new()
+	var tshape := BoxShape3D.new()
+	tshape.size = Vector3(width, thick, d + 0.02)
+	tcs.shape = tshape
+	tb.add_child(tcs)
+	parent.add_child(tb)
+
+
+## Closes the open south face of a raised floor, leaving the stairwell mouth in the middle.
+static func _build_zone_south_wall(zone: Node3D, z: float, half_w: float, h: float, mats: Dictionary) -> void:
+	var seg := half_w - STAIR_W * 0.5
+	for sx in [-1.0, 1.0]:
+		_solid_box(zone, Vector3(seg, h, 0.9), Vector3(sx * (STAIR_W * 0.5 + seg * 0.5), h * 0.5, z), mats["wall_panel"])
+		_vis_box(zone, Vector3(0.30, minf(h, 7.6), 1.1), Vector3(sx * (STAIR_W * 0.5 + 0.15), minf(h, 7.6) * 0.5, z), mats["brass"])
+	if h > 7.6:
+		_solid_box(zone, Vector3(STAIR_W, h - 7.6, 0.9), Vector3(0.0, 7.6 + (h - 7.6) * 0.5, z), mats["wall_panel"])
+		_vis_box(zone, Vector3(STAIR_W + 0.6, 0.3, 1.1), Vector3(0.0, 7.6, z), mats["brass"])
+
+
+## Stairs up to the conservatory's side mezzanines: rising south along the inner columns,
+## onto a landing that meets the gap in the mezzanine railing.
+static func _build_conservatory_mezzanine_stairs(zone: Node3D, mats: Dictionary) -> void:
+	for sgn in [-1.0, 1.0]:
+		var xc: float = sgn * 12.9
+		_stair_run(zone, xc, 2.0, -86.0, 0.0, 12.0, MEZZ_Y, 1.0, mats["dark_marble"], mats, false)
+		# Stepped solid core under the flight.
+		for i in range(1, 4):
+			var h := MEZZ_Y * float(i) * 3.0 / 12.0
+			_solid_box(zone, Vector3(2.0, h, 3.0), Vector3(xc, h * 0.5, -86.0 + float(i) * 3.0 + 1.5), mats["dark_marble"])
+		# Landing bridging to the mezzanine.
+		_solid_box(zone, Vector3(2.15, MEZZ_Y, 3.0), Vector3(sgn * 12.975, MEZZ_Y * 0.5, -72.5), mats["dark_marble"])
+		_vis_box(zone, Vector3(2.2, 0.06, 3.05), Vector3(sgn * 12.975, MEZZ_Y + 0.03, -72.5), mats["brass"])
+		# Open-side handrail.
+		var rail := _vis_box(zone, Vector3(0.07, 0.07, sqrt(144.0 + MEZZ_Y * MEZZ_Y)), Vector3(sgn * 11.95, MEZZ_Y * 0.5 + 0.95, -80.0), mats["brass"])
+		rail.rotation.x = -atan2(MEZZ_Y, 12.0)
+		_solid_box(zone, Vector3(0.1, 1.0, 3.0), Vector3(sgn * 11.95, MEZZ_Y + 0.5, -72.5), mats["glass"])
+		_solid_box(zone, Vector3(2.2, 1.0, 0.1), Vector3(sgn * 12.975, MEZZ_Y + 0.5, -71.05), mats["glass"])
+		_vis_box(zone, Vector3(2.2, 0.07, 0.14), Vector3(sgn * 12.975, MEZZ_Y + 1.02, -71.05), mats["brass"])
+
+
+## The tower body under the raised floors, so the building reads solid from outside.
+static func _build_tower_podium(parent: Node3D, mats: Dictionary) -> void:
+	var grp := Node3D.new()
+	grp.name = "TowerPodium"
+	parent.add_child(grp)
+	var body: Material = mats["spire_body"]
+	var g_bot := GALLERY_OFF.y - 0.8
+	_vis_box(grp, Vector3(24.8, g_bot + 1.0, 42.0), Vector3(0.0, (g_bot - 1.0) * 0.5, -25.0 + GALLERY_OFF.z), body)
+	var c_bot := CONSERV_OFF.y - 0.8
+	_vis_box(grp, Vector3(40.6, c_bot + 1.0, 46.0), Vector3(0.0, (c_bot - 1.0) * 0.5, -69.0 + CONSERV_OFF.z), body)
+	var n_bot := NORTH_OFF.y + FLOOR_H - 1.0
+	var n_z := STUDY_SHIFT + NORTH_OFF.z
+	_vis_box(grp, Vector3(28.9, n_bot + 1.0, 30.0), Vector3(0.0, (n_bot - 1.0) * 0.5, -61.0 + n_z), body)
+	# Glowing floor bands so each storey reads from the garden.
+	for band in [[GALLERY_OFF, 24.9, 42.1, -25.0], [CONSERV_OFF, 40.7, 46.1, -69.0]]:
+		var off: Vector3 = band[0]
+		_vis_box(grp, Vector3(float(band[1]), 0.3, float(band[2])), Vector3(0.0, off.y - 1.4, float(band[3]) + off.z), mats["gold_glow"])
 
 
 static func _solid_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material) -> StaticBody3D:

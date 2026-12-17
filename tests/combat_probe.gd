@@ -32,6 +32,9 @@ var _fails: PackedStringArray = PackedStringArray()
 
 func _initialize() -> void:
 	var player := PLAYER_SCENE.instantiate()
+	# Disabled so the probe drives it by hand, but kept in the physics space so the
+	# hand-driven _move() calls can still move_and_slide().
+	(player as CollisionObject3D).disable_mode = CollisionObject3D.DISABLE_MODE_KEEP_ACTIVE
 	player.process_mode = Node.PROCESS_MODE_DISABLED
 	root.add_child(player)
 	var enemies: Array[Node] = []
@@ -425,18 +428,13 @@ func _check_menu_config_and_customization(player: Node) -> void:
 	mm.advance_intro(mm.TRANSITION_DURATION + 0.1)
 	if mm.menu_stage != "main":
 		_fail("MainMenu did not settle into main after transition")
-	mm._switch_menu_tab(0)
-	if mm.active_tab != 0:
-		_fail("MainMenu Tab 0 (ENVIRONMENTS) failed to activate")
-	mm._switch_menu_tab(1)
-	if mm.active_tab != 1:
-		_fail("MainMenu Tab 1 (CHARACTER) failed to activate")
-	mm._switch_menu_tab(2)
-	if mm.active_tab != 2:
-		_fail("MainMenu Tab 2 (CUSTOMIZE) failed to activate")
-	mm._switch_menu_tab(5)
-	if mm.active_tab != 2:
-		_fail("MainMenu tab index did not clamp to 2")
+	for pg in ["deploy", "story", "tutorial", "records", "controls"]:
+		mm._go_page(pg)
+		if mm.page != pg:
+			_fail("MainMenu page %s failed to open" % pg)
+	mm._back()
+	if mm.page != "root":
+		_fail("MainMenu back did not return to the root page")
 	mm.free()
 	_RunConfig.selected_character = prev_char
 	_RunConfig.intro_completed = false
@@ -1077,7 +1075,7 @@ func _check_qol_audio_settings_and_hud(player: Node) -> void:
 
 
 func _check_story_mission1_penthouse(player: Node) -> void:
-	# 1) Story Mode config for Mission 01: The Penthouse Job
+	# 1) Story Mode config for Mission 01: Penthouse
 	if not _RunConfig.STORY_LEVELS.has("story_penthouse") or _RunConfig.STORY_LEVELS.has("story_cathedral"):
 		_fail("RunConfig STORY_LEVELS should contain story_penthouse and not story_cathedral")
 
@@ -1164,7 +1162,7 @@ func _check_story_mission1_penthouse(player: Node) -> void:
 		cs_finished_flag[0] = true
 		cs_finished_flag[1] = skipped
 	)
-	cs.start(_StoryCutscene.MISSION1_DIALOGUE, "MISSION 01 // THE PENTHOUSE JOB")
+	cs.start(_StoryCutscene.MISSION1_DIALOGUE, "MISSION 01 // PENTHOUSE")
 	if not cs.is_active() or cs.get_line_count() < 4:
 		_fail("StoryCutscene failed to start Mission 01 dialogue")
 	if cs.get_current_speaker() != "sand":
@@ -1181,7 +1179,7 @@ func _check_story_mission1_penthouse(player: Node) -> void:
 	# 7) WeaponPickup node & SaveManager Story round-trip
 	var pk_host := Node3D.new()
 	root.add_child(pk_host)
-	var pk: Node3D = _WeaponPickup.spawn(pk_host, Vector3(-14.2, 0.0, 8.0), "smg", "VX-9 SUPPRESSED SMG")
+	var pk: Node3D = _WeaponPickup.spawn(pk_host, Vector3(-14.2, 0.0, 8.0), "smg", "VX-9 SMG")
 	if pk == null or not _StyleChecks._curves_dense(_StyleChecks._walk(pk)):
 		_fail("WeaponPickup failed creation or StyleChecks curve density")
 	if pk != null and is_instance_valid(pk):
