@@ -34,7 +34,10 @@ const EXECUTE_SHOT_GAP := 0.34
 const EXECUTE_OUTRO := 0.34
 const WALK_SPEED := 5.5
 const SPRINT_SPEED := 8.4
-const CROUCH_SPEED := 3.1
+const CROUCH_SPEED := 2.7
+## Footstep hearing radii for dormant guards (crouched movement is silent).
+const WALK_NOISE_RADIUS := 6.5
+const SPRINT_NOISE_RADIUS := 13.0
 const COVER_SLIDE_SPEED := 4.4
 const COVER_SPRINT_SPEED := 5.9
 const COVER_SNAP_RANGE := 3.5
@@ -214,6 +217,17 @@ var _body_yaw_world := 0.0
 var _torso_yaw_world := 0.0
 var _combat_face_t := 0.0
 var _carry := 0.0
+## Height of the current cover's top edge above the feet (low cover: ~0.6-1.4 m).
+var cover_top_h := 1.1
+## 0 = standard low-cover crouch, 1 = deep huddle (head tucked under knee-high cover).
+var _cover_depth := 0.0
+## Pistol support hand on the grip (two-handed isosceles hold) 0..1.
+var _support_w := 0.0
+## Free (non-IK) left-arm pose, kept apart so the support-hand IK can blend over it.
+var _l_arm_free := Vector3(14.0, 0.0, 6.0)
+var _l_fore_free := Vector3(28.0, 0.0, 0.0)
+## Distance from the gun's grip origin back to the stock's butt pad (0 for handguns).
+var _gun_butt_z := 0.0
 var _sprint_amt := 0.0
 var _lean_fwd := 0.0
 var _lean_side := 0.0
@@ -778,6 +792,7 @@ func equip_weapon(weapon_id: String) -> bool:
 		_gun = PropUtil.build_weapon(_body, weapon_id)
 		_gun.position = GUN_HOLD_POS
 		_muzzle = _gun.get_node("Muzzle") as Marker3D
+		_measure_gun_butt()
 	_play("tag", 0.85, -8.0)
 	weapon_changed.emit(weapon_id)
 	if weapon_uses_ammo(weapon_id):
@@ -983,7 +998,9 @@ func _process(delta: float) -> void:
 	if not in_cover:
 		_cover_peek_blend = 0.0
 	var want_crouch := 1.0 if (crouching and not in_cover and not prone and not is_leaping()) else 0.0
-	crouch_blend = lerpf(crouch_blend, want_crouch, 1.0 - exp(-11.0 * real))
+	# A real crouch has weight: the body sinks a touch slower than it springs back up.
+	var crouch_rate := 7.0 if want_crouch > crouch_blend else 9.0
+	crouch_blend = lerpf(crouch_blend, want_crouch, 1.0 - exp(-crouch_rate * real))
 	if cover_peeking != was_peeking:
 		_update_collider_height()
 	if in_main_menu:
@@ -1315,6 +1332,40 @@ func _probe_cover_low(space: PhysicsDirectSpaceState3D, hit_pos: Vector3, flat_n
 	return true
 
 
+## Height of the cover's top edge above the feet, sampled just inside the face that was hit.
+func _measure_cover_top(space: PhysicsDirectSpaceState3D, hit_pos: Vector3, flat_n: Vector3) -> float:
+	var best := -1.0
+	var tangent := Vector3.UP.cross(flat_n).normalized()
+	for side: float in [0.0, -0.22, 0.22]:
+		var top_from := Vector3(hit_pos.x, global_position.y + 1.7, hit_pos.z) - flat_n * 0.08 + tangent * side
+		var q := PhysicsRayQueryParameters3D.create(top_from, top_from + Vector3.DOWN * 1.5)
+		q.collision_mask = WORLD_LAYER
+		q.exclude = [self]
+		var hit := space.intersect_ray(q)
+		if not hit.is_empty() and (hit.normal as Vector3).y > 0.6:
+			best = maxf(best, (hit.position as Vector3).y - global_position.y)
+	return best if best > 0.0 else 1.4
+
+
+## Rearmost point of the held gun (its stock's butt pad), in gun-local +Z.
+func _measure_gun_butt() -> void:
+	_gun_butt_z = 0.0
+	if _gun == null or not (equipped_weapon in ["smg", "shotgun", "rifle", "coilgun"]):
+		return
+	var stack: Array = [[_gun, Transform3D.IDENTITY]]
+	while not stack.is_empty():
+		var item: Array = stack.pop_back()
+		var n: Node = item[0]
+		var xf: Transform3D = item[1]
+		if n is MeshInstance3D and (n as MeshInstance3D).mesh:
+			var ab: AABB = xf * (n as MeshInstance3D).get_aabb()
+			_gun_butt_z = maxf(_gun_butt_z, ab.end.z)
+		for c in n.get_children():
+			if c is Node3D:
+				stack.append([c, xf * (c as Node3D).transform])
+	_gun_butt_z = clampf(_gun_butt_z, 0.0, 0.40)
+
+
 func _resolve_cover_standoff(space: PhysicsDirectSpaceState3D, hit_pos: Vector3, flat_n: Vector3) -> Vector3:
 	var snap_pos := Vector3(hit_pos.x, global_position.y, hit_pos.z) + flat_n * COVER_STANDOFF
 	var tangent := Vector3.UP.cross(flat_n).normalized()
@@ -1397,6 +1448,7 @@ func find_cover_candidate() -> Dictionary:
 				"normal": flat_n,
 				"snap_pos": snap_pos,
 				"low": _probe_cover_low(space, hit.position, flat_n),
+				"top": _measure_cover_top(space, hit.position, flat_n),
 				"dist": dist,
 			}
 	return best
@@ -1415,6 +1467,7 @@ func try_enter_cover() -> bool:
 	_cover_visual_normal = cover_normal
 	cover_point = cand["point"]
 	cover_low = bool(cand["low"])
+	cover_top_h = float(cand.get("top", 1.1))
 	_cover_low_blend = 1.0 if cover_low else 0.0
 	_crouch_before_cover = crouching
 	crouching = cover_low
@@ -1550,6 +1603,7 @@ func _execute_corner_wrap(cand: Dictionary) -> void:
 	_cover_visual_normal = old_vis_n
 	cover_point = cand["point"]
 	cover_low = bool(cand["low"])
+	cover_top_h = float(cand.get("top", cover_top_h))
 	crouching = cover_low
 	_cover_snap_target = cand["snap_pos"]
 	_cover_snap_t = 0.0
@@ -1857,6 +1911,8 @@ func _move_in_cover(_delta: float, step: float) -> void:
 			var want_p := Vector3(chit.position.x, global_position.y, chit.position.z) + cover_normal * COVER_STANDOFF
 			mag_corr = clampf((want_p - global_position).dot(cover_normal) * 8.0, -3.2, 3.2) * focus_inv
 			var is_low := _probe_cover_low(space, chit.position, cover_normal)
+			if is_low:
+				cover_top_h = _measure_cover_top(space, chit.position, cover_normal)
 			if is_low != cover_low:
 				cover_low = is_low
 				crouching = cover_low
@@ -1924,6 +1980,8 @@ func _move_in_cover(_delta: float, step: float) -> void:
 						cover_normal = in_n
 						cover_point = in_hit.position
 						var is_low_in := _probe_cover_low(space, in_hit.position, in_n)
+						if is_low_in:
+							cover_top_h = _measure_cover_top(space, in_hit.position, in_n)
 						if is_low_in != cover_low:
 							cover_low = is_low_in
 							crouching = cover_low
@@ -2676,7 +2734,11 @@ func _shoot() -> void:
 	_shot_cd = cd
 
 	var recoil_mult := float(wspec.get("recoil", 1.0))
-	_kick = clampf(1.0 * recoil_mult, 0.5, 1.8)
+	if is_weapon_suppressed():
+		recoil_mult *= 0.8
+	if crouching and not in_cover:
+		recoil_mult *= 0.75
+	_kick = clampf(1.0 * recoil_mult, 0.4, 1.8)
 	_shake = maxf(_shake, 0.028 * recoil_mult)
 	_play_weapon_shot(equipped_weapon, -3.0)
 	if equipped_weapon != "coilgun" and is_inside_tree():
@@ -2717,6 +2779,8 @@ func _shoot() -> void:
 		spread_deg *= 0.6
 	if aiming:
 		spread_deg *= 0.45
+	if crouching and not in_cover:
+		spread_deg *= 0.65
 
 	var dmg := float(wspec.get("damage", 34.0))
 	if equipped_weapon == "pistol" and has_upgrade("pistol_hp"):
@@ -2787,7 +2851,8 @@ func _shoot() -> void:
 				if p_i == 0 or (pellets > 1 and p_i % 3 == 0):
 					AudioFx.play_impact(self, hit.position)
 		Fx.tracer(self, from, end, t_col, t_width)
-	Fx.muzzle(self, from)
+	if not is_weapon_suppressed():
+		Fx.muzzle(self, from)
 
 
 func _raycast(reach: float) -> Dictionary:
@@ -2848,8 +2913,10 @@ func _smoothstep(t: float) -> float:
 	return u * u * (3.0 - 2.0 * u)
 
 
+## Where Nocturne is drawn: interpolated between the last two physics ticks so the body and
+## camera glide at any frame rate instead of stepping at the 60 Hz physics rate.
 func _visual_world_pos() -> Vector3:
-	if not in_main_menu and (shootdodge_air or Engine.time_scale < 0.9) and _prev_phys_pos.distance_squared_to(_curr_phys_pos) < 4.0:
+	if not in_main_menu and _prev_phys_pos.distance_squared_to(_curr_phys_pos) < 4.0:
 		return _prev_phys_pos.lerp(_curr_phys_pos, Engine.get_physics_interpolation_fraction())
 	return global_position
 
@@ -2894,6 +2961,10 @@ func _update_facing(real_dt: float) -> void:
 	elif in_cover:
 		_cover_facing_blend = lerpf(_cover_facing_blend, cover_facing, 1.0 - exp(-10.0 * dt))
 		_cover_low_blend = lerpf(_cover_low_blend, 1.0 if cover_low else 0.0, 1.0 - exp(-10.5 * dt))
+		# Crouch deep enough that the head (~1.35 m in the standard tuck, ~0.96 m fully
+		# huddled) stays a hand's width under the cover's top edge.
+		var want_depth := clampf((1.35 - (cover_top_h - 0.07)) / 0.36, 0.0, 1.0) if cover_low else 0.0
+		_cover_depth = lerpf(_cover_depth, want_depth, 1.0 - exp(-8.0 * dt))
 		if _body:
 			_body_yaw_world = yaw + _body.rotation.y
 		if cover_peeking or aiming or _cover_peek_blend > 0.08:
@@ -2905,6 +2976,10 @@ func _update_facing(real_dt: float) -> void:
 		if _body:
 			_body_yaw_world = yaw + _body.rotation.y
 			_torso_yaw_world = _body_yaw_world
+	elif not free and _combat_face_t <= 0.0 and spd <= 0.45:
+		# Crouched and still, no weapon input: the camera orbits freely; he holds his pose.
+		torso_target = _body_yaw_world
+		torso_rate = 9.0
 	elif not free:
 		# Combat / Aiming / Crouch: upper body locks smoothly onto camera aim while
 		# hips & legs align organically with the travel vector (upper/lower decoupling).
@@ -2939,12 +3014,8 @@ func _update_facing(real_dt: float) -> void:
 			body_rate = 8.5 if spd > WALK_SPEED * 1.1 else 10.8
 			torso_rate = 12.5
 		else:
-			var yaw_diff := wrapf(yaw - _body_yaw_world, -PI, PI)
-			if absf(yaw_diff) > deg_to_rad(68.0):
-				_turn_step_t = maxf(_turn_step_t, 0.28)
-				_turn_step_sign = signf(yaw_diff)
-				body_target = yaw
-				body_rate = 6.8
+			# Standing still: the camera orbits freely around him. He only turns
+			# when he moves or brings the gun up.
 			torso_target = _body_yaw_world
 			torso_rate = 9.0
 
@@ -3303,8 +3374,12 @@ func _animate_avatar(real_dt: float) -> void:
 		var cov_stride := sin(_stride_phase) * minf(cov_move, 1.15) * _move_blend
 		var cov_shuffle := cos(_stride_phase) * minf(cov_move, 1.15) * _move_blend
 
+		# Under knee-high cover he huddles deeper (see _cover_depth) and turns more side-on,
+		# shoulder to the wall, so the forward fold keeps his head tight to the cover.
+		var dp := _cover_depth * lb
+		var wall_ang := deg_to_rad(lerpf(56.0, 74.0, dp))
 		# Tucked wall-brace yaw keeps back/shoulder against cover and pivots cleanly through +cov_n.
-		var wall_dir := (cov_n * cos(deg_to_rad(56.0)) + cov_tan * (fb * sin(deg_to_rad(56.0)))).normalized()
+		var wall_dir := (cov_n * cos(wall_ang) + cov_tan * (fb * sin(wall_ang))).normalized()
 		var wall_yaw := atan2(-wall_dir.x, -wall_dir.z)
 		var edge_s := cover_peek_dir if absf(cover_peek_dir) > 0.5 else (signf(cover_at_edge) if absf(cover_at_edge) > 0.5 else 0.0)
 		var edge_lean := edge_s * 4.5 if absf(edge_s) > 0.5 else 0.0
@@ -3323,6 +3398,21 @@ func _animate_avatar(real_dt: float) -> void:
 		var tuck_l_arm_x := 18.0
 		var tuck_l_arm_z := 12.0
 		var tuck_l_fore_x := 64.0
+		if dp > 0.001:
+			# Deep huddle: weight on the front foot, back knee down on the floor, chest folded
+			# over the front thigh, hips sat back toward the wall, head bowed but eyes forward.
+			var wall_local := global_transform.basis.inverse() * (-cov_n * 0.07)
+			tuck_pos = tuck_pos.lerp(Vector3(tuck_pos.x + wall_local.x, -0.63 + absf(cov_stride) * 0.03, tuck_pos.z + wall_local.z + 0.07), dp)
+			tuck_l_leg = lerpf(tuck_l_leg, 95.0 + cov_stride * 10.0, dp)
+			tuck_r_leg = lerpf(tuck_r_leg, 54.0 - cov_stride * 10.0, dp)
+			tuck_l_shin = lerpf(tuck_l_shin, -150.0, dp)
+			tuck_r_shin = lerpf(tuck_r_shin, -152.0, dp)
+			tuck_torso = tuck_torso.lerp(Vector3(-46.0 + breath * 1.2, fb * 6.0, -fb * 3.0 + edge_lean), dp)
+			tuck_head_x = lerpf(tuck_head_x, clampf(pitch * 0.25, -0.2, 0.25) + 0.16, dp)
+			tuck_tail = lerpf(tuck_tail, -24.0, dp)
+			tuck_l_arm_x = lerpf(tuck_l_arm_x, 38.0, dp)
+			tuck_l_arm_z = lerpf(tuck_l_arm_z, 10.0, dp)
+			tuck_l_fore_x = lerpf(tuck_l_fore_x, 70.0, dp)
 
 		# Peeked pose (low cover rises over lip; high cover leans around corner edge)
 		var lean_world := cov_tan * (edge_s * 0.50 * pb) if (not cover_low and absf(edge_s) > 0.5) else Vector3.ZERO
@@ -3405,7 +3495,10 @@ func _animate_avatar(real_dt: float) -> void:
 		var idle_l_shin := lerpf(-10.0 if aiming else -6.0, -102.0, cb)
 		var idle_r_shin := lerpf(-6.0 if aiming else -8.0, -104.0, cb)
 		var idle_y := lerpf(breath * 0.006, -0.30 + breath * 0.004, cb)
-		var idle_torso := Vector3(lerpf(breath * (0.6 if aiming else 1.4), -18.0 + breath * 0.8, cb), (-9.0 if aiming else -4.0) + torso_aim_twist, 0.0)
+		var long_gun := _gun_butt_z > 0.05
+		var aim_lean := (-6.0 if long_gun else -5.0) if (aiming or executing) else 0.0
+		var aim_blade := (-12.0 if long_gun else -3.0) if (aiming or executing) else -4.0
+		var idle_torso := Vector3(lerpf(breath * (0.6 if aiming else 1.4) + aim_lean, -18.0 + breath * 0.8, cb), aim_blade + torso_aim_twist, 0.0)
 		var idle_l_arm_x := lerpf(12.0 + breath * 1.5, 18.0, cb)
 		var idle_l_arm_z := lerpf(6.0, 8.0, cb)
 		var idle_l_fore_x := lerpf(26.0, 44.0, cb)
@@ -3529,12 +3622,20 @@ func _animate_avatar(real_dt: float) -> void:
 	if _right_shin:
 		_right_shin.rotation_degrees.x = lerpf(_right_shin.rotation_degrees.x, r_shin_x, blend)
 	_update_coat_physics(dt, tail_x, tail_z, tail_y)
+	if (aiming or executing) and not prone and not dead and not is_leaping() and not reloading and (not in_cover or _cover_peek_blend > 0.5):
+		if _gun_butt_z > 0.05:
+			# Cheek down onto the stock.
+			head_x -= 0.22
+			head_z -= 0.15
+		else:
+			head_x -= 0.05
 	if _head_mesh:
 		_head_mesh.rotation.x = lerpf(_head_mesh.rotation.x, head_x, blend)
 		_head_mesh.rotation.y = lerpf(_head_mesh.rotation.y, head_y, blend)
 		_head_mesh.rotation.z = lerpf(_head_mesh.rotation.z, head_z, blend)
 	if _gun:
 		var hold := GUN_HOLD_POS
+		var torso_space := false
 		if leap_phase == "freeze":
 			hold = GUN_HOLD_POS + Vector3(0.0, -0.04, 0.0)
 		elif leap_phase == "windup":
@@ -3544,9 +3645,12 @@ func _animate_avatar(real_dt: float) -> void:
 		elif prone:
 			hold = Vector3(0.22, 1.46, -0.14)
 		elif in_cover:
+			# Tucked: compressed ready, gun in close to the chest. Peeking: up and aimed.
 			var tuck_h := Vector3(0.16, lerpf(1.02, 1.00, _cover_low_blend), -0.20)
-			var peek_h := Vector3(0.24, lerpf(1.36, 1.40, _cover_low_blend), -0.38)
-			hold = tuck_h.lerp(peek_h, _smoothstep(_cover_peek_blend))
+			if _torso:
+				tuck_h = _torso.transform * (Vector3(0.10, 0.08, -0.24) if _gun_butt_z > 0.05 else Vector3(0.05, 0.16, -0.27))
+			hold = tuck_h.lerp(_aim_hold(), _smoothstep(_cover_peek_blend))
+			torso_space = true
 		elif shootdodge_air:
 			var local_dive := global_transform.basis.inverse() * _dodge_dir
 			var fwd_dive := clampf(-local_dive.z, 0.0, 1.0)
@@ -3557,7 +3661,8 @@ func _animate_avatar(real_dt: float) -> void:
 			var seat_jolt := sin(clampf((rp - 0.62) / 0.16, 0.0, 1.0) * PI) * 0.045
 			hold = Vector3(lerpf(0.22, 0.06, dip), lerpf(1.20, 1.08, dip) + seat_jolt - crouch_blend * 0.22, lerpf(-0.34, -0.26, dip))
 		elif aiming or executing:
-			hold = Vector3(0.24, lerpf(1.38, 1.12, crouch_blend) + breath * 0.003, -0.40)
+			hold = _aim_hold() + Vector3(0.0, breath * 0.003, 0.0)
+			torso_space = true
 		else:
 			hold = GUN_HOLD_POS + Vector3(0.0, lerpf(breath * 0.006, -0.26 + breath * 0.004, crouch_blend), lerpf(0.0, -0.05, crouch_blend))
 			if _carry > 0.0:
@@ -3566,8 +3671,14 @@ func _animate_avatar(real_dt: float) -> void:
 				var sway := sin(_stride_phase) * 0.045 * minf(_planar_speed_real() / WALK_SPEED, 1.2) * _move_blend
 				low += Vector3(0.0, absf(sway) * 0.3, -sway if not two_h else 0.0)
 				hold = hold.lerp(low, _smoothstep(_carry))
+			var ccb := _smoothstep(crouch_blend)
+			if ccb > 0.001 and _torso:
+				# Crouched: compressed ready, gun in at the chest, ready to punch out.
+				var comp := _torso.transform * (Vector3(0.10, 0.20, -0.26) if _gun_butt_z > 0.05 else Vector3(0.05, 0.27, -0.30))
+				hold = hold.lerp(comp, ccb)
+				torso_space = ccb > 0.5
 		# Rotate gun hold offset with upper-body torso twist so arms & IK track decoupled hips cleanly.
-		if _torso and not in_main_menu and not prone and not dead and not in_cover:
+		if _torso and not in_main_menu and not prone and not dead and not in_cover and not torso_space:
 			var twist_y := _torso.rotation.y
 			if absf(twist_y) > 0.01:
 				var hz := Vector3(hold.x, 0.0, hold.z).rotated(Vector3.UP, twist_y)
@@ -3584,11 +3695,46 @@ func _animate_avatar(real_dt: float) -> void:
 		_torso.rotation_degrees.x -= float(mp2["lean"]) * minf(1.0, blend * 6.0)
 
 	var two_handed := equipped_weapon in ["smg", "shotgun", "rifle", "coilgun"]
+	_l_arm_free = _l_arm_free.lerp(Vector3(l_arm_x, 0.0, l_arm_z), blend)
+	_l_fore_free = _l_fore_free.lerp(Vector3(l_fore_x, 0.0, 0.0), blend)
 	if not two_handed:
 		if _left_arm:
-			_left_arm.rotation_degrees = _left_arm.rotation_degrees.lerp(Vector3(l_arm_x, 0.0, l_arm_z), blend)
+			_left_arm.rotation_degrees = _l_arm_free
 		if _left_forearm:
-			_left_forearm.rotation_degrees = _left_forearm.rotation_degrees.lerp(Vector3(l_fore_x, 0.0, 0.0), blend)
+			_left_forearm.rotation_degrees = _l_fore_free
+	# Handguns go two-handed whenever the gun is up or tucked (aim, cover, crouch); the
+	# off hand swings free while walking, sprinting, diving and leaping.
+	var want_support := 0.0
+	if not two_handed and not reloading and _melee_t < 0.0 and not prone and not dead and not shootdodge_air and not is_leaping() and not in_main_menu:
+		if aiming or executing or in_cover or crouch_blend > 0.5:
+			want_support = 1.0
+	_support_w = move_toward(_support_w, want_support, dt * (6.5 if want_support > _support_w else 5.0))
+
+
+## Where the gun sits when it is up and aimed (body-local). Handguns: a two-handed
+## isosceles push-out, arms just short of locked, sights under the eye line. Long guns:
+## butt pad seated in the right shoulder pocket. Arms pivot at the shoulders with the
+## aim pitch, and everything rides on the torso's lean and twist.
+func _aim_hold() -> Vector3:
+	if _torso == null:
+		return Vector3(0.24, 1.38, -0.40)
+	var pt := clampf(pitch, -1.1, 1.1)
+	if _gun_butt_z > 0.05:
+		var pocket := Vector3(0.115, 0.455, -0.07)
+		var dir := Vector3(0.0, sin(pt), -cos(pt))
+		return _torso.transform * (pocket + dir * _gun_butt_z + Vector3(0.0, -0.01, 0.0))
+	var off := Vector3(0.07, 0.19, -0.50).rotated(Vector3.RIGHT, pt * 0.9)
+	return _torso.transform * (Vector3(0.0, 0.375, 0.0) + off)
+
+
+## Gun orientation tucked behind cover: compressed ready, muzzle angled down and across,
+## relative to the (possibly deeply hunched) torso.
+func _cover_tuck_quat() -> Quaternion:
+	var long_gun := _gun_butt_z > 0.05
+	var rel := Quaternion.from_euler(Vector3(deg_to_rad(-48.0 if long_gun else -36.0), deg_to_rad(_cover_facing_blend * (-24.0 if long_gun else -14.0)), 0.0))
+	if _torso == null:
+		return rel
+	return Quaternion(_torso.transform.basis.orthonormalized()) * rel
 
 
 func _aim_weapon() -> void:
@@ -3601,7 +3747,7 @@ func _aim_weapon() -> void:
 		var rel_rot := Vector3(lerpf(-8.0, -34.0, dip) + rack * 10.0, lerpf(0.0, 42.0, dip), lerpf(0.0, 32.0, dip))
 		_gun.rotation_degrees = _gun.rotation_degrees.lerp(rel_rot, 0.32)
 	elif in_cover and _cover_peek_blend < 0.08:
-		_gun.rotation_degrees = _gun.rotation_degrees.lerp(Vector3(-28.0, _cover_facing_blend * -35.0, 0.0), 0.25)
+		_gun.quaternion = _gun.quaternion.normalized().slerp(_cover_tuck_quat(), 0.25)
 	else:
 		var view_fwd := -camera.global_transform.basis.z
 		var aim := camera.global_position + view_fwd * 40.0
@@ -3622,12 +3768,16 @@ func _aim_weapon() -> void:
 			_gun.look_at(aim, Vector3.UP)
 		_gun.rotate_object_local(Vector3.RIGHT, _kick * 0.14)
 		if in_cover and _cover_peek_blend < 0.99:
-			var tuck_q := Quaternion.from_euler(Vector3(deg_to_rad(-28.0), deg_to_rad(_cover_facing_blend * -35.0), 0.0))
-			_gun.quaternion = tuck_q.slerp(_gun.quaternion.normalized(), _smoothstep(_cover_peek_blend))
+			_gun.quaternion = _cover_tuck_quat().slerp(_gun.quaternion.normalized(), _smoothstep(_cover_peek_blend))
 		elif _carry > 0.001:
 			var two_h := equipped_weapon in ["smg", "shotgun", "rifle", "coilgun"]
 			var carry_rot := Vector3(deg_to_rad(-34.0), deg_to_rad(28.0), deg_to_rad(-10.0)) if two_h else Vector3(deg_to_rad(-62.0), deg_to_rad(6.0), 0.0)
 			var carry_q := Quaternion.from_euler(carry_rot)
+			var ccb := _smoothstep(crouch_blend)
+			if ccb > 0.001 and _torso:
+				# Crouched compressed ready: muzzle angled down in front of the knees.
+				var comp_q := Quaternion(_torso.transform.basis.orthonormalized()) * Quaternion.from_euler(Vector3(deg_to_rad(-40.0 if two_h else -32.0), deg_to_rad(10.0 if two_h else 0.0), 0.0))
+				carry_q = carry_q.slerp(comp_q, ccb)
 			_gun.quaternion = _gun.quaternion.normalized().slerp(carry_q, _smoothstep(_carry))
 	if _melee_t >= 0.0 and _melee_style != "hook":
 		var mp := _melee_pose()
@@ -3645,8 +3795,18 @@ func _aim_weapon() -> void:
 			var l_mag := inv_torso * (_gun.transform * mag_local)
 			PropUtil.pose_arm_ik(_left_arm, _left_forearm, l_mag, Vector3(-0.42, -0.85, 0.45))
 		elif two_handed and _left_arm and _left_forearm and not (_melee_t >= 0.0 and _melee_style == "hook"):
-			var l_forend := inv_torso * (_gun.transform * Vector3(0.0, -0.01, -0.17))
-			PropUtil.pose_arm_ik(_left_arm, _left_forearm, l_forend, Vector3(-0.42, -0.85, 0.45))
+			var l_forend := inv_torso * (_gun.transform * Vector3(0.0, -0.02, -0.15))
+			PropUtil.pose_arm_ik(_left_arm, _left_forearm, l_forend, Vector3(-0.55, -0.80, 0.25))
+		elif not two_handed and _support_w > 0.001 and _left_arm and _left_forearm and not (_melee_t >= 0.0 and _melee_style == "hook"):
+			# Support hand wraps the firing hand on the grip (isosceles / compressed ready).
+			var free_a := _left_arm.quaternion.normalized()
+			var free_f := _left_forearm.quaternion.normalized()
+			var l_sup := inv_torso * (_gun.transform * Vector3(-0.032, -0.072, 0.018))
+			PropUtil.pose_arm_ik(_left_arm, _left_forearm, l_sup, Vector3(-0.42, -0.85, 0.45))
+			if _support_w < 0.999:
+				var sw := _smoothstep(_support_w)
+				_left_arm.quaternion = free_a.slerp(_left_arm.quaternion.normalized(), sw)
+				_left_forearm.quaternion = free_f.slerp(_left_forearm.quaternion.normalized(), sw)
 		if _melee_t >= 0.0 and _melee_style == "hook" and _left_arm and _left_forearm:
 			# Left hook: drive the fist from the guard through the jaw line.
 			var hp := _melee_pose()
@@ -3674,6 +3834,7 @@ func _build_avatar() -> void:
 	_head_mesh = parts.get("head") as Node3D
 	_gun = parts.get("gun") as Node3D
 	_muzzle = _gun.get_node("Muzzle") as Marker3D
+	_measure_gun_butt()
 
 
 func _build_audio() -> void:
@@ -3698,7 +3859,31 @@ func _play_weapon_shot(weapon_id: String, volume_db: float) -> void:
 	if not _streams.has(clip):
 		clip = "shot"
 	var p := AudioFx.temporal_pitch(randf_range(0.95, 1.05))
+	if is_weapon_suppressed(weapon_id):
+		# Subsonic suppressed report: a low, muffled cough rather than a crack.
+		p *= 0.62
+		volume_db -= 9.0
 	_play(clip, p, volume_db)
+
+
+## True when the weapon is fitted with a suppressor (guards never hear it).
+func is_weapon_suppressed(weapon_id: String = "") -> bool:
+	var wid := equipped_weapon if weapon_id.is_empty() else weapon_id
+	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(wid, {})
+	return bool(wspec.get("suppressed", false))
+
+
+## How far away dormant guards can hear Nocturne's footsteps right now (metres).
+## Crouching, hugging cover, standing still and being airborne are all silent.
+func footstep_noise_radius() -> float:
+	if dead or prone or executing or in_cover or crouching or is_leaping() or not is_on_floor():
+		return 0.0
+	var speed := _planar_speed_real()
+	if speed < 0.6:
+		return 0.0
+	if speed > WALK_SPEED + 0.6:
+		return SPRINT_NOISE_RADIUS
+	return WALK_NOISE_RADIUS * clampf(speed / WALK_SPEED, 0.5, 1.0)
 
 
 func _play(stream_name: String, pitch_shift: float, volume_db: float) -> void:
