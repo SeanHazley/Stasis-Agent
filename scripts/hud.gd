@@ -2146,31 +2146,106 @@ func _draw_story_hud() -> void:
 		_click_zones.append({"id": "story_menu", "kind": "action_main_menu", "rect": r_men})
 
 
-## Minimal in-world prompt: only for the gun Nocturne is standing at (it is outlined in 3D).
+## Pickup prompt for the gun Nocturne is standing at (it is outlined in 3D). Drawn low on
+## the screen, never floating over the gun: [E] key, a silhouette of the gun, verb and name.
 func _draw_pickup_prompts() -> void:
 	if player == null or not is_inside_tree():
 		return
-	var cam := get_viewport().get_camera_3d()
 	var pk_v: Variant = player.get("near_swap_pickup")
-	if cam == null or pk_v == null or not is_instance_valid(pk_v) or not (pk_v is Node3D):
+	if pk_v == null or not is_instance_valid(pk_v) or not (pk_v is Node3D):
 		return
 	var pk := pk_v as Node3D
 	if bool(pk.get("collected")):
 		return
-	var world_pos := pk.global_position + Vector3(0.0, 1.02, 0.0)
-	if cam.is_position_behind(world_pos):
-		return
-	var sp := cam.unproject_position(world_pos)
+	var wid := str(pk.get("weapon_id"))
 	var verb := "SWAP" if (pk.has_method("would_swap") and bool(pk.call("would_swap"))) else "PICK UP"
 	var wname := str(pk.get("display_name")) if pk.get("display_name") else "WEAPON"
 	var pulse := 0.85 + 0.15 * sin(float(Time.get_ticks_msec()) * 0.006)
-	var vw := K.text_w(K.tracked(), verb, 10)
-	var total := 18.0 + 8.0 + vw
-	var x0 := sp.x - total * 0.5
-	var kw := K.keycap(self, Vector2(x0, sp.y), "E", 10, K.alpha(K.BRASS, pulse))
-	K.text_shadow(self, K.tracked(), Vector2(x0 + kw + 8.0, sp.y), verb, 10, K.BONE)
-	var nw := K.text_w(K.tracked(), wname, 8)
-	K.text(self, K.tracked(), Vector2(sp.x - nw * 0.5, sp.y + 22.0), wname, 8, K.alpha(K.BRASS, 0.8))
+	var icon_h := 24.0
+	var icon_w := _gun_icon_width(wid) * icon_h
+	var label := "%s  %s" % [verb, wname]
+	var lw := K.text_w(K.tracked(), label, 10)
+	var total := 18.0 + 10.0 + icon_w + 10.0 + lw
+	var y := size.y - 104.0
+	var x0 := size.x * 0.5 - total * 0.5
+	var kw := K.keycap(self, Vector2(x0, y), "E", 10, K.alpha(K.BRASS, pulse))
+	var ix := x0 + kw + 10.0
+	_draw_gun_icon(Vector2(ix + 1.0, y - icon_h + 6.0), wid, icon_h, Color(0, 0, 0, 0.5))
+	_draw_gun_icon(Vector2(ix, y - icon_h + 4.0), wid, icon_h, K.alpha(K.BONE, 0.95))
+	K.text_shadow(self, K.tracked(), Vector2(ix + icon_w + 10.0, y), label, 10, K.BONE)
+
+
+## Silhouette width in units of its height, per gun family.
+func _gun_icon_width(wid: String) -> float:
+	match wid:
+		"pistol":
+			return 1.6
+		"magnum":
+			return 1.9
+		"smg":
+			return 2.3
+		"shotgun":
+			return 3.6
+		_:
+			return 3.3
+
+
+## Flat gun silhouette, muzzle to the right, drawn in a box of height h at top-left o.
+func _draw_gun_icon(o: Vector2, wid: String, h: float, col: Color) -> void:
+	var parts: Array = []
+	match wid:
+		"pistol":
+			parts = [
+				[[0.0, 0.0], [1.6, 0.0], [1.6, 0.3], [0.0, 0.3]],
+				[[0.1, 0.3], [1.15, 0.3], [1.15, 0.42], [0.55, 0.42]],
+				[[0.08, 0.3], [0.56, 0.3], [0.46, 1.0], [0.0, 1.0], [0.0, 0.42]],
+				[[0.56, 0.42], [0.86, 0.42], [0.8, 0.58], [0.6, 0.58]],
+			]
+		"magnum":
+			parts = [
+				[[0.62, 0.08], [1.9, 0.08], [1.9, 0.27], [0.62, 0.27]],
+				[[0.4, 0.0], [0.95, 0.0], [0.95, 0.46], [0.4, 0.46]],
+				[[0.12, 0.05], [0.42, 0.05], [0.42, 0.46], [0.2, 0.46]],
+				[[0.14, 0.4], [0.5, 0.42], [0.36, 1.0], [0.0, 0.96], [0.04, 0.6]],
+				[[0.5, 0.46], [0.78, 0.46], [0.72, 0.62], [0.54, 0.62]],
+			]
+		"smg":
+			parts = [
+				[[0.4, 0.12], [1.7, 0.12], [1.7, 0.48], [0.4, 0.48]],
+				[[1.7, 0.22], [2.3, 0.22], [2.3, 0.36], [1.7, 0.36]],
+				[[0.0, 0.2], [0.4, 0.2], [0.4, 0.32], [0.0, 0.32]],
+				[[0.0, 0.2], [0.09, 0.2], [0.09, 0.62], [0.0, 0.62]],
+				[[0.56, 0.48], [0.82, 0.48], [0.72, 0.98], [0.46, 0.98]],
+				[[1.08, 0.48], [1.32, 0.48], [1.36, 1.0], [1.12, 1.0]],
+			]
+		"shotgun":
+			parts = [
+				[[0.0, 0.3], [0.95, 0.2], [0.95, 0.5], [0.05, 0.78], [0.0, 0.7]],
+				[[0.95, 0.12], [1.75, 0.12], [1.75, 0.46], [0.95, 0.46]],
+				[[1.75, 0.16], [3.6, 0.16], [3.6, 0.28], [1.75, 0.28]],
+				[[2.05, 0.3], [2.85, 0.3], [2.85, 0.46], [2.05, 0.46]],
+				[[1.75, 0.3], [3.3, 0.3], [3.3, 0.36], [1.75, 0.36]],
+				[[1.1, 0.46], [1.34, 0.46], [1.26, 0.66], [1.16, 0.66]],
+			]
+		_:
+			# rifle / coilgun
+			parts = [
+				[[0.0, 0.22], [0.9, 0.24], [0.9, 0.52], [0.0, 0.76]],
+				[[0.9, 0.14], [2.2, 0.14], [2.2, 0.46], [0.9, 0.46]],
+				[[1.1, 0.02], [1.7, 0.02], [1.7, 0.14], [1.1, 0.14]],
+				[[2.2, 0.16], [3.0, 0.16], [3.0, 0.4], [2.2, 0.4]],
+				[[3.0, 0.23], [3.3, 0.23], [3.3, 0.33], [3.0, 0.33]],
+				[[1.0, 0.46], [1.26, 0.46], [1.14, 0.94], [0.88, 0.94]],
+				[[1.5, 0.46], [1.8, 0.46], [1.92, 1.0], [1.62, 1.0]],
+			]
+			if wid == "coilgun":
+				for cx in [2.32, 2.58, 2.84]:
+					parts.append([[cx, 0.08], [cx + 0.12, 0.08], [cx + 0.12, 0.48], [cx, 0.48]])
+	for part in parts:
+		var pts := PackedVector2Array()
+		for q in part:
+			pts.append(o + Vector2(float(q[0]), float(q[1])) * h)
+		draw_colored_polygon(pts, col)
 
 
 func _draw_grenade_indicators() -> void:

@@ -253,6 +253,8 @@ static func build(root: Node3D) -> Dictionary:
 		Vector3(8.0, fh - 0.05, -103.0) + NORTH_OFF,
 	]
 
+	_spread_lamplight(level)
+
 	return {
 		"layout_version": LAYOUT_VERSION,
 		"level_root": level,
@@ -273,14 +275,14 @@ static func build(root: Node3D) -> Dictionary:
 
 
 static func _make_palette() -> Dictionary:
-	var dark_marble := _TexGen.concrete_floor(Color(0.16, 0.17, 0.21))
+	var dark_marble := _TexGen.concrete_floor(Color(0.34, 0.33, 0.36))
 	dark_marble.roughness = 0.74
 	dark_marble.metallic = 0.08
 	var ivory_marble := _TexGen.gothic_stone(Color(0.76, 0.73, 0.67))
 	ivory_marble.roughness = 0.76
-	var wall_obsidian := _TexGen.concrete_wall(Color(0.15, 0.16, 0.20))
+	var wall_obsidian := _TexGen.concrete_wall(Color(0.36, 0.34, 0.37))
 	wall_obsidian.roughness = 0.84
-	var wall_panel := _TexGen.weathered_wood(Color(0.24, 0.14, 0.11))
+	var wall_panel := _TexGen.weathered_wood(Color(0.44, 0.29, 0.21))
 	wall_panel.roughness = 0.80
 	var crimson_velvet := _TexGen.fabric(Color(0.44, 0.10, 0.12), 0.88)
 	var ivory_cloth := _TexGen.fabric(Color(0.84, 0.81, 0.74), 0.86)
@@ -346,8 +348,8 @@ static func _build_sky_and_lighting(parent: Node3D) -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.26, 0.28, 0.38)
-	env.ambient_light_energy = 0.72
+	env.ambient_light_color = Color(0.36, 0.34, 0.40)
+	env.ambient_light_energy = 0.85
 	env.fog_enabled = true
 	env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
 	env.fog_light_color = Color(0.11, 0.12, 0.18)
@@ -1355,6 +1357,17 @@ static func _vis_sphere(parent: Node3D, r: float, pos: Vector3, mat: Material) -
 	mi.position = pos
 	parent.add_child(mi)
 	return mi
+
+
+## The rooms were near-black away from each lamp: let every lamp in the tower reach
+## further with a softer falloff, so walls and floors read between the pools of light.
+## (Only this level's lights; other missions share _add_omni.)
+static func _spread_lamplight(level: Node3D) -> void:
+	for l in level.find_children("*", "OmniLight3D", true, false):
+		var o := l as OmniLight3D
+		o.light_energy *= 1.12
+		o.omni_range *= 1.45
+		o.omni_attenuation = 0.65
 
 
 static func _add_omni(parent: Node3D, pos: Vector3, col: Color, energy: float, rng: float) -> OmniLight3D:
