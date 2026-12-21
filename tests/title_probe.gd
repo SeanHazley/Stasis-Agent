@@ -14,7 +14,7 @@ func _initialize() -> void:
 	_out = args[0] if args.size() > 0 else "user://title_shots"
 	DirAccess.make_dir_recursive_absolute(_out)
 	RunCfg.intro_completed = false
-	RunCfg.selected_env = "dockyard"
+	RunCfg.selected_story_level = "story_penthouse"
 	_main = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(_main)
 	call_deferred("_run")
@@ -52,13 +52,9 @@ func _run() -> void:
 	mm.call("advance_intro", 1.0)
 	await _wait(30)
 	await _shot("t06_menu_root")
-	mm.call("_activate_root", "new")
+	mm.call("_go_page", "story")
 	await _wait(20)
-	await _shot("t07_menu_deploy")
-	mm.call("_back")
-	mm.call("_go_page", "records")
-	await _wait(20)
-	await _shot("t08_records")
+	await _shot("t07_menu_story")
 	mm.call("_back")
 	mm.call("_go_page", "controls")
 	await _wait(20)

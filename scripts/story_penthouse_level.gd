@@ -2,7 +2,9 @@ class_name StoryPenthouseLevel
 extends RefCounted
 
 ## Mission 01 ("PENTHOUSE"):
-## Nocturne infiltrates an opulent high-rise gala in the Upper Spires at midnight and climbs
+## Nocturne starts in a back alley at the foot of the gala tower, slips through the guarded
+## loading yard and rides a freight lift up the outside of the tower to the sky dock. Then he
+## infiltrates the opulent high-rise gala in the Upper Spires at midnight and climbs
 ## the tower floor by floor: sky garden and Grand Ballroom on the gala level, the grand
 ## staircase up to the Velvet Gallery, a service stairwell up to the Conservatory (whose
 ## side mezzanines are a second layer of walkways), and a last stairwell up to the Host's
@@ -10,6 +12,8 @@ extends RefCounted
 
 const _TexGen := preload("res://scripts/tex_gen.gd")
 const _PropUtil := preload("res://scripts/prop_util.gd")
+const _ServiceLift := preload("res://scripts/service_lift.gd")
+const _City := preload("res://scripts/city_skyline.gd")
 
 const FLOOR_H := 0.45 # Raised elevation for Host's Study & Skybridge Helipad
 
@@ -27,6 +31,10 @@ const CONSERV_OFF := Vector3(0.0, STOREY * 2.0, -STAIR_RUN * 2.0)
 ## The north wing was already shifted by STUDY_SHIFT; this is the extra lift on top of that.
 const NORTH_OFF := Vector3(0.0, STOREY * 3.0, -STAIR_RUN * 3.0)
 const STUDY_SHIFT := -44.0 # The Host's Study, Skybridge & Helipad sit beyond the new Conservatory
+## Street level at the foot of the tower (the tower and the distant spires stand on it).
+const STREET_Y := -85.0
+## Freight lift on the tower's south face: footprint centre (y is ignored).
+const LIFT_POS := Vector3(10.0, 0.0, 138.6)
 
 
 static func build(root: Node3D) -> Dictionary:
@@ -38,6 +46,7 @@ static func build(root: Node3D) -> Dictionary:
 	var mats := _make_palette()
 	var lamps: Array[Dictionary] = []
 	_build_distant_spires(level, mats)
+	_build_city(level)
 	_build_tower_mass(level, mats)
 	_build_sky_dock_and_garden(level, mats, lamps)
 	_build_arrival_terrace(level, mats)
@@ -67,9 +76,11 @@ static func build(root: Node3D) -> Dictionary:
 	_build_skybridge_and_helipad(study_root, mats, lamps)
 	_offset_lamps(lamps, li, north_off)
 	_build_tower_podium(level, mats)
+	var lift := _build_service_alley(level, mats, lamps)
 
 	var fh := FLOOR_H + 0.1
-	var spawn_pos := Vector3(0.0, 0.1, 124.0)
+	var sy := STREET_Y + 0.1
+	var spawn_pos := Vector3(-2.0, sy, 209.5)
 	var ballroom_entry := Vector3(0.0, 0.1, 43.0)
 	var ledger_pos: Vector3 = (study_info["ledger_pos"] as Vector3) + Vector3(0.0, 0.0, STUDY_SHIFT) + NORTH_OFF
 	var goal_pos := Vector3(0.0, fh, -98.0 + STUDY_SHIFT) + NORTH_OFF
@@ -81,9 +92,38 @@ static func build(root: Node3D) -> Dictionary:
 	#            only while the room's live headcount is at or below "max_alive"
 	var encounters: Array[Dictionary] = [
 		{
-			"id": "garden",
+			# Street level: a smoker at the kitchen door, a yard patrol and a sentry on the lift.
+			"id": "alley",
 			"prime_z": 999.0,
 			"room_z": 999.0,
+			# Loaded up on the sky dock, whose south edge overlaps the yard's z: the alley is behind him.
+			"past_above_y": STREET_Y + 20.0,
+			"diff": 1,
+			"posted": [
+				{"pos": Vector3(-3.4, sy, 175.6), "kind": "rifleman", "look": Vector3(0.5, sy, 175.6)},
+				{"pos": Vector3(1.5, sy, 162.5), "kind": "rifleman", "look": Vector3(11.5, sy, 162.5),
+					"patrol": [Vector3(1.5, sy, 162.5), Vector3(11.5, sy, 162.5), Vector3(11.5, sy, 147.0), Vector3(1.5, sy, 147.0)]},
+				{"pos": Vector3(7.6, sy, 142.8), "kind": "rifleman", "look": Vector3(2.0, sy, 160.0)},
+				# Two guards sharing a smoke under the fire escape, half-turned from the alley mouth.
+				{"pos": Vector3(-3.4, sy, 189.0), "kind": "rifleman", "look": Vector3(-0.6, sy, 187.6)},
+				{"pos": Vector3(-0.6, sy, 188.2), "kind": "rifleman", "look": Vector3(-3.4, sy, 187.6)},
+				# Yard: a guard checking the oil drums, one leaning by the truck, one outside the booth.
+				{"pos": Vector3(12.6, sy, 150.4), "kind": "rifleman", "look": Vector3(14.6, sy, 147.4)},
+				{"pos": Vector3(6.1, sy, 161.0), "kind": "rifleman", "look": Vector3(14.0, sy, 161.0),
+					"patrol": [Vector3(6.1, sy, 161.0), Vector3(6.1, sy, 149.5), Vector3(-1.5, sy, 149.5)]},
+				{"pos": Vector3(13.8, sy, 166.8), "kind": "breacher", "look": Vector3(13.8, sy, 176.0)},
+			],
+			"entries": [Vector3(-3.9, sy, 177.3), Vector3(6.4, sy, 138.4), Vector3(13.8, sy, 162.4)],
+			"waves": [
+				{"after": 5.0, "max_alive": 4, "units": ["rifleman", "rifleman"]},
+				{"after": 15.0, "max_alive": 4, "units": ["breacher", "rifleman"]},
+			],
+		},
+		{
+			# Primed as Nocturne steps into the freight lift; entered as he steps off it.
+			"id": "garden",
+			"prime_z": 141.0,
+			"room_z": 136.4,
 			"diff": 1,
 			"posted": [
 				{"pos": Vector3(3.0, 0.1, 76.5), "kind": "rifleman", "look": Vector3(3.0, 0.1, 112.0)},
@@ -101,7 +141,7 @@ static func build(root: Node3D) -> Dictionary:
 		},
 		{
 			"id": "terrace",
-			"prime_z": 999.0,
+			"prime_z": 141.0,
 			"room_z": 72.0,
 			"diff": 2,
 			"posted": [
@@ -243,16 +283,6 @@ static func build(root: Node3D) -> Dictionary:
 		{"pos": Vector3(-8.0, 0.0, -86.0) + CONSERV_OFF, "weapon_id": "shotgun", "label": "GALA-12 PUMP SHOTGUN"},
 	]
 
-	var gel_caches: Array[Vector3] = [
-		Vector3(11.0, 0.05, 117.0),
-		Vector3(-9.5, 0.05, 29.0),
-		Vector3(10.5, 0.05, 14.0),
-		Vector3(-7.5, 0.05, -24.0) + GALLERY_OFF,
-		Vector3(-11.5, 0.05, -58.0) + CONSERV_OFF,
-		Vector3(16.8, MEZZ_Y + 0.05, -88.0) + CONSERV_OFF,
-		Vector3(8.0, fh - 0.05, -103.0) + NORTH_OFF,
-	]
-
 	_spread_lamplight(level)
 
 	return {
@@ -269,8 +299,9 @@ static func build(root: Node3D) -> Dictionary:
 		"portals": portals,
 		"door_lamps": lamps,
 		"pickups": pickups,
-		"gel_caches": gel_caches,
-		"bounds": Rect2(-21.5, -192.0, 43.0, 330.0),
+		"lift": lift,
+		"street_y": STREET_Y,
+		"bounds": Rect2(-21.5, -192.0, 43.0, 408.0),
 	}
 
 
@@ -315,6 +346,15 @@ static func _make_palette() -> Dictionary:
 	var spire_body := _TexGen.concrete_wall(Color(0.08, 0.10, 0.15))
 	spire_body.roughness = 0.88
 	var greenery := _TexGen.fabric(Color(0.14, 0.28, 0.18), 0.90)
+	# Finer tiling, deeper relief and a grime layer so walls and floors read as real surfaces.
+	_texture_up(dark_marble, 1.6, 1.8)
+	_texture_up(ivory_marble, 1.5, 1.7)
+	_texture_up(wall_obsidian, 1.7, 2.0)
+	_texture_up(wall_panel, 1.4, 1.7)
+	_texture_up(crimson_velvet, 1.0, 1.5)
+	_texture_up(leather_club, 1.0, 1.5)
+	_texture_up(brass, 1.2, 1.5)
+	_texture_up(steel, 1.2, 1.5)
 	return {
 		"dark_marble": dark_marble,
 		"ivory_marble": ivory_marble,
@@ -331,7 +371,55 @@ static func _make_palette() -> Dictionary:
 		"red_glow": red_glow,
 		"spire_body": spire_body,
 		"greenery": greenery,
+		# Lit-window facades for the gala tower and the landmark spires.
+		"tower_windows": _City.window_material(0.21, 0.42, 0.55, 0.7),
+		"spire_windows": _City.window_material(0.63, 0.34, 0.25, 0.55),
 	}
+
+
+static var _grime_tex: NoiseTexture2D = null
+static var _grime_normal: NoiseTexture2D = null
+
+
+## Tightens a generated material's tiling, deepens its surface relief and lays a large,
+## soft grime/wear pattern over it to break up repetition.
+static func _texture_up(m: StandardMaterial3D, uv_mul: float, normal_mul: float) -> void:
+	if m == null:
+		return
+	m.uv1_scale *= uv_mul
+	if m.normal_enabled:
+		m.normal_scale *= normal_mul
+	if _grime_tex == null:
+		var n := FastNoiseLite.new()
+		n.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+		n.frequency = 0.012
+		n.fractal_octaves = 5
+		n.seed = 4127
+		_grime_tex = NoiseTexture2D.new()
+		_grime_tex.width = 512
+		_grime_tex.height = 512
+		_grime_tex.seamless = true
+		_grime_tex.noise = n
+		var ramp := Gradient.new()
+		ramp.set_color(0, Color(0.72, 0.70, 0.68))
+		ramp.set_color(1, Color(1.0, 1.0, 1.0))
+		_grime_tex.color_ramp = ramp
+		var n2 := FastNoiseLite.new()
+		n2.noise_type = FastNoiseLite.TYPE_CELLULAR
+		n2.frequency = 0.03
+		n2.seed = 911
+		_grime_normal = NoiseTexture2D.new()
+		_grime_normal.width = 512
+		_grime_normal.height = 512
+		_grime_normal.seamless = true
+		_grime_normal.as_normal_map = true
+		_grime_normal.bump_strength = 6.0
+		_grime_normal.noise = n2
+	m.detail_enabled = true
+	m.detail_blend_mode = BaseMaterial3D.BLEND_MODE_MUL
+	m.detail_uv_layer = BaseMaterial3D.DETAIL_UV_1
+	m.detail_albedo = _grime_tex
+	m.detail_normal = _grime_normal
 
 
 static func _build_sky_and_lighting(parent: Node3D) -> void:
@@ -431,16 +519,30 @@ static func _build_distant_spires(parent: Node3D, mats: Dictionary) -> void:
 		var sh: float = float(sp[4])
 		var glow_mat: Material = mats[str(sp[5])]
 		var base_y := -85.0
-		_vis_box(skyline, Vector3(sw, sh, sd), Vector3(sx, base_y + sh * 0.5, sz), mats["spire_body"])
+		_vis_box(skyline, Vector3(sw, sh, sd), Vector3(sx, base_y + sh * 0.5, sz), mats["spire_windows"])
 		# Art-Deco stepped crown & glowing penthouse window bands
 		var crown_y := base_y + sh
-		_vis_box(skyline, Vector3(sw * 0.72, 10.0, sd * 0.72), Vector3(sx, crown_y + 5.0, sz), mats["spire_body"])
+		_vis_box(skyline, Vector3(sw * 0.72, 10.0, sd * 0.72), Vector3(sx, crown_y + 5.0, sz), mats["spire_windows"])
 		_vis_box(skyline, Vector3(sw + 0.3, 0.9, sd + 0.3), Vector3(sx, crown_y - 6.0, sz), glow_mat)
 		_vis_box(skyline, Vector3(sw + 0.3, 0.65, sd + 0.3), Vector3(sx, crown_y - 18.0, sz), mats["gold_glow"])
 		_vis_box(skyline, Vector3(sw + 0.3, 0.65, sd + 0.3), Vector3(sx, crown_y - 32.0, sz), glow_mat)
 		# Needle spire antenna + red aviation beacon
 		_vis_cyl(skyline, 0.35, 0.85, 18.0, Vector3(sx, crown_y + 19.0, sz), mats["steel"], 24)
 		_vis_sphere(skyline, 0.9, Vector3(sx, crown_y + 28.0, sz), mats["red_glow"])
+
+
+## The city around the tower. Keeps clear of the tower, the street blocks round the alley
+## and the landmark spires.
+static func _build_city(level: Node3D) -> void:
+	var clear: Array[Rect2] = [
+		Rect2(-27.0, -232.0, 54.0, 392.0),
+		Rect2(-48.0, 126.0, 96.0, 122.0),
+	]
+	for sp in [[-62.0, 48.0], [-54.0, 6.0], [-68.0, -34.0], [-52.0, -78.0], [-44.0, -182.0], [62.0, 52.0],
+			[56.0, 10.0], [66.0, -32.0], [54.0, -76.0], [46.0, -178.0], [-16.0, -202.0], [22.0, -206.0],
+			[0.0, -240.0], [-92.0, -128.0], [92.0, -124.0], [-40.0, 172.0], [42.0, 178.0]]:
+		clear.append(Rect2(float(sp[0]) - 20.0, float(sp[1]) - 20.0, 40.0, 40.0))
+	_City.build(level, STREET_Y, clear)
 
 
 static func _build_arrival_terrace(parent: Node3D, mats: Dictionary) -> void:
@@ -789,12 +891,12 @@ static func _build_tower_mass(parent: Node3D, mats: Dictionary) -> void:
 	grp.name = "SpireTowerMass"
 	parent.add_child(grp)
 	# The tower the gala sits on, dropping away into the city below the balustrades.
-	_vis_box(grp, Vector3(32.0, 84.0, 296.0), Vector3(0.0, -43.0, -11.0), mats["spire_body"])
+	_vis_box(grp, Vector3(32.0, 84.0, 296.0), Vector3(0.0, -43.0, -11.0), mats["tower_windows"])
 	for band_y in [-6.0, -14.0, -22.0, -34.0, -48.0]:
 		_vis_box(grp, Vector3(32.4, 0.5, 296.4), Vector3(0.0, band_y, -11.0), mats["gold_glow"] if int(band_y) % 4 == 2 else mats["cyan_glow"])
 	# Separate helipad pylon across the skybridge gap (rises to the top-floor helipad).
 	var pad_z := -142.0 + NORTH_OFF.z
-	_vis_box(grp, Vector3(18.0, 84.0 + NORTH_OFF.y, 18.0), Vector3(0.0, -43.0 + NORTH_OFF.y * 0.5, pad_z), mats["spire_body"])
+	_vis_box(grp, Vector3(18.0, 84.0 + NORTH_OFF.y, 18.0), Vector3(0.0, -43.0 + NORTH_OFF.y * 0.5, pad_z), mats["tower_windows"])
 	_vis_box(grp, Vector3(18.4, 0.5, 18.4), Vector3(0.0, -8.0 + NORTH_OFF.y, pad_z), mats["red_glow"])
 	# The gala tower crown rising above the ballroom, seen from the outdoor approach.
 	_vis_box(grp, Vector3(39.0, 30.0, 47.0), Vector3(0.0, 26.0, 20.0), mats["wall_obsidian"])
@@ -825,9 +927,20 @@ static func _build_sky_dock_and_garden(parent: Node3D, mats: Dictionary, lamps: 
 	for sx in [-2.2, 2.2]:
 		_vis_box(grp, Vector3(0.14, 0.035, 64.0), Vector3(sx, 0.018, 104.0), mats["brass"])
 
-	# Perimeter balustrades so nobody steps off into the city
-	_solid_box(grp, Vector3(34.0, 1.25, 0.35), Vector3(0.0, 0.625, 135.8), mats["glass"])
-	_vis_box(grp, Vector3(34.2, 0.10, 0.42), Vector3(0.0, 1.26, 135.8), mats["brass"])
+	# Perimeter balustrades so nobody steps off into the city. The south run has a gap
+	# where the freight lift from the street docks (its gate closes the gap otherwise).
+	var gap0 := LIFT_POS.x - 1.6
+	var gap1 := LIFT_POS.x + 1.6
+	for seg in [[-17.0, gap0], [gap1, 17.0]]:
+		var a := float(seg[0])
+		var b := float(seg[1])
+		_solid_box(grp, Vector3(b - a, 1.25, 0.35), Vector3((a + b) * 0.5, 0.625, 135.8), mats["glass"])
+		_vis_box(grp, Vector3(b - a + 0.2, 0.10, 0.42), Vector3((a + b) * 0.5, 1.26, 135.8), mats["brass"])
+	# Steel threshold plate bridging the deck edge to the lift car.
+	_solid_box(grp, Vector3(3.2, 0.3, 1.2), Vector3(LIFT_POS.x, -0.15, 136.6), mats["steel"])
+	for gx in [gap0, gap1]:
+		_solid_box(grp, Vector3(0.3, 2.9, 0.4), Vector3(gx, 1.45, 135.9), mats["steel"])
+		_vis_sphere(grp, 0.1, Vector3(gx, 3.0, 135.9), mats["gold_glow"])
 	for sx in [-16.8, 16.8]:
 		_solid_box(grp, Vector3(0.35, 1.25, 64.0), Vector3(sx, 0.625, 104.0), mats["glass"])
 		_vis_box(grp, Vector3(0.42, 0.10, 64.0), Vector3(sx, 1.26, 104.0), mats["brass"])
@@ -835,7 +948,7 @@ static func _build_sky_dock_and_garden(parent: Node3D, mats: Dictionary, lamps: 
 		_solid_box(grp, Vector3(6.2, 1.25, 0.35), Vector3(signf(sx) * 13.85, 0.625, 72.0), mats["glass"])
 		_vis_box(grp, Vector3(6.3, 0.10, 0.42), Vector3(signf(sx) * 13.85, 1.26, 72.0), mats["brass"])
 
-	# --- Landing dock: the stealth VTOL that dropped Nocturne off ---
+	# --- Landing dock, with a gala guest's VTOL parked on it ---
 	var pad_c := Vector3(0.0, 0.0, 124.0)
 	_vis_cyl(grp, 7.0, 7.2, 0.04, pad_c + Vector3(0.0, 0.02, 0.0), mats["dark_marble"], 32)
 	for bi in 10:
@@ -844,7 +957,7 @@ static func _build_sky_dock_and_garden(parent: Node3D, mats: Dictionary, lamps: 
 		_vis_cyl(grp, 0.12, 0.16, 0.4, bp, mats["steel"], 24)
 		_vis_sphere(grp, 0.13, bp + Vector3(0.0, 0.28, 0.0), mats["cyan_glow"])
 	var vtol := Node3D.new()
-	vtol.name = "InsertionVTOL"
+	vtol.name = "GuestVTOL"
 	vtol.position = Vector3(-10.5, 2.1, 128.5)
 	vtol.rotation_degrees = Vector3(0.0, 32.0, 0.0)
 	grp.add_child(vtol)
@@ -929,6 +1042,310 @@ static func _build_sky_dock_and_garden(parent: Node3D, mats: Dictionary, lamps: 
 	# Rooftop service stair-heads: where Syndicate reinforcements come up from the floors below
 	_build_stair_head(grp, Vector3(-15.0, 0.0, 86.0), Vector3(1.0, 0.0, 0.0), mats, lamps)
 	_build_stair_head(grp, Vector3(15.0, 0.0, 104.0), Vector3(-1.0, 0.0, 0.0), mats, lamps)
+
+
+## Street level behind the tower: a back alley (z 168..216) between two old blocks that
+## opens into the tower's loading yard (z 137..168), where the freight lift climbs the
+## tower's south face to the sky dock. Returns the lift.
+static func _build_service_alley(parent: Node3D, mats: Dictionary, lamps: Array[Dictionary]) -> Node3D:
+	var grp := Node3D.new()
+	grp.name = "ServiceAlley"
+	parent.add_child(grp)
+	var S := STREET_Y
+	# Matte like the rest of the mission (the art style keeps roughness >= 0.71).
+	var asphalt := _TexGen.concrete_floor(Color(0.21, 0.215, 0.23))
+	asphalt.roughness = 0.74
+	var brick := _TexGen.gothic_stone(Color(0.50, 0.32, 0.25))
+	var block := _TexGen.concrete_wall(Color(0.42, 0.43, 0.45))
+	var shed := _TexGen.corrugated_steel(Color(0.22, 0.26, 0.28))
+	var truck_box := _TexGen.corrugated_steel(Color(0.62, 0.62, 0.60))
+	var green_metal := _TexGen.gunmetal(Color(0.12, 0.24, 0.17), 0.76, 0.4)
+	var rust := _TexGen.gunmetal(Color(0.30, 0.19, 0.13), 0.8, 0.4)
+	var crate := _TexGen.wood_crate()
+	var tar := _TexGen.concrete_floor(Color(0.10, 0.10, 0.11))
+	var puddle := StandardMaterial3D.new()
+	puddle.albedo_color = Color(0.06, 0.065, 0.075)
+	puddle.roughness = 0.72
+	var bag := StandardMaterial3D.new()
+	bag.albedo_color = Color(0.04, 0.045, 0.05)
+	bag.roughness = 0.72
+	var hazard := StandardMaterial3D.new()
+	hazard.albedo_color = Color(0.70, 0.54, 0.12)
+	hazard.roughness = 0.75
+	var warm_win := _glow_mat(Color(1.0, 0.76, 0.46), 0.9)
+	var cool_win := _glow_mat(Color(0.55, 0.72, 0.95), 0.7)
+	var dark_win := StandardMaterial3D.new()
+	dark_win.albedo_color = Color(0.05, 0.06, 0.08)
+	dark_win.roughness = 0.72
+	var neon_pink := _glow_mat(Color(1.0, 0.26, 0.56), 3.0)
+	var neon_cyan := _glow_mat(Color(0.26, 0.92, 1.0), 2.6)
+	var sodium := _glow_mat(Color(1.0, 0.66, 0.32), 3.0)
+	var chain := StandardMaterial3D.new()
+	chain.albedo_color = Color(0.45, 0.47, 0.5, 0.35)
+	chain.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	chain.roughness = 0.72
+	chain.metallic = 0.6
+
+	# Street slab the tower, the blocks and the far spires all stand on. Tiled, because the
+	# renderer only lights each mesh with a handful of lamps.
+	for t in [[-6.0, 2.0, 168.0, 216.0], [-6.0, 18.0, 136.0, 168.0], [-42.0, 42.0, 216.0, 240.0],
+			[-42.0, -6.0, 136.0, 216.0], [2.0, 42.0, 168.0, 216.0], [18.0, 42.0, 136.0, 168.0]]:
+		var tx0 := float(t[0])
+		var tx1 := float(t[1])
+		var tz0 := float(t[2])
+		var tz1 := float(t[3])
+		_solid_box(grp, Vector3(tx1 - tx0, 1.0, tz1 - tz0), Vector3((tx0 + tx1) * 0.5, S - 0.5, (tz0 + tz1) * 0.5), asphalt)
+	# The tower's south face is only a visual box: give its lower storeys real collision so
+	# the camera and the yard guards' line of sight stop at the wall.
+	var face := StaticBody3D.new()
+	face.collision_layer = 1
+	face.collision_mask = 0
+	face.position = Vector3(0.0, S + 42.0, 136.8)
+	var face_cs := CollisionShape3D.new()
+	var face_box := BoxShape3D.new()
+	face_box.size = Vector3(32.0, 84.0, 0.4)
+	face_cs.shape = face_box
+	face.add_child(face_cs)
+	grp.add_child(face)
+
+	# --- Blocks either side ---
+	# [x0, x1, z0, z1, height, material, window side(s)]
+	var blocks := [
+		[-24.0, -4.5, 137.0, 216.0, 26.0, brick, "e"],
+		[0.5, 24.0, 168.0, 216.0, 32.0, block, "wn"],
+		[16.0, 30.0, 137.0, 168.0, 14.0, shed, ""],
+		[-42.0, 42.0, 226.0, 240.0, 22.0, block, "n"],
+	]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 0x5A11E7
+	for b in blocks:
+		var x0 := float(b[0])
+		var x1 := float(b[1])
+		var z0 := float(b[2])
+		var z1 := float(b[3])
+		var h := float(b[4])
+		var c := Vector3((x0 + x1) * 0.5, S + h * 0.5, (z0 + z1) * 0.5)
+		_solid_box(grp, Vector3(x1 - x0, h, z1 - z0), c, b[5] as Material)
+		# Roof: tar, parapet lip, a rooftop plant box (seen from the sky dock).
+		_vis_box(grp, Vector3(x1 - x0 - 0.02, 0.03, z1 - z0 - 0.02), Vector3(c.x, S + h + 0.015, c.z), tar)
+		_vis_box(grp, Vector3(x1 - x0 + 0.3, 0.5, z1 - z0 + 0.3), Vector3(c.x, S + h - 0.6, c.z), block)
+		_vis_box(grp, Vector3(3.0, 1.6, 2.2), Vector3(c.x + (x1 - x0) * 0.2, S + h + 0.8, c.z - (z1 - z0) * 0.2), shed)
+		var sides := str(b[6])
+		var fy := S + 4.2
+		while fy < S + h - 2.0:
+			for side in sides:
+				var along := (z1 - z0) if side in ["e", "w"] else (x1 - x0)
+				var n := int(along / 3.4)
+				for i in n:
+					var t := -along * 0.5 + (float(i) + 0.5) * along / float(n)
+					var r := rng.randf()
+					var wm: Material = warm_win if r < 0.22 else (cool_win if r < 0.3 else dark_win)
+					match side:
+						"e":
+							_vis_box(grp, Vector3(0.05, 1.4, 1.1), Vector3(x1 + 0.02, fy, c.z + t), wm)
+						"w":
+							_vis_box(grp, Vector3(0.05, 1.4, 1.1), Vector3(x0 - 0.02, fy, c.z + t), wm)
+						"n":
+							_vis_box(grp, Vector3(1.1, 1.4, 0.05), Vector3(c.x + t, fy, z0 - 0.02), wm)
+			fy += 3.4
+
+	# --- Alley's dead end: brick wall topped with chain-link; the street beyond ---
+	_solid_box(grp, Vector3(5.0, 3.2, 0.3), Vector3(-2.0, S + 1.6, 215.7), brick)
+	_solid_box(grp, Vector3(5.0, 3.4, 0.05), Vector3(-2.0, S + 4.9, 215.7), chain)
+	for fx in [-4.4, -2.0, 0.4]:
+		_vis_cyl(grp, 0.04, 0.04, 3.4, Vector3(fx, S + 4.9, 215.62), mats["steel"], 8)
+	_vis_box(grp, Vector3(5.0, 0.05, 0.05), Vector3(-2.0, S + 6.6, 215.62), mats["steel"])
+	for lx in [-12.0, 10.0]:
+		_vis_cyl(grp, 0.08, 0.12, 7.0, Vector3(lx, S + 3.5, 224.5), mats["steel"], 12)
+		_vis_box(grp, Vector3(0.7, 0.16, 0.35), Vector3(lx, S + 7.0, 224.1), sodium)
+	_add_omni(grp, Vector3(-2.0, S + 6.0, 221.0), Color(1.0, 0.64, 0.34), 2.2, 16.0)
+	_vis_box(grp, Vector3(6.0, 1.2, 0.12), Vector3(6.0, S + 4.6, 225.9), neon_cyan)
+	_vis_box(grp, Vector3(5.0, 2.8, 0.06), Vector3(-8.0, S + 1.6, 225.95), warm_win)
+
+	# --- The alley (x -4.5..0.5) ---
+	# Dumpsters (low cover).
+	for d in [[-3.55, 205.0], [-0.05, 172.5]]:
+		var dp := Vector3(float(d[0]), S, float(d[1]))
+		_solid_box(grp, Vector3(1.1, 1.2, 1.9), dp + Vector3(0.0, 0.6, 0.0), green_metal)
+		_vis_box(grp, Vector3(1.2, 0.08, 2.0), dp + Vector3(0.0, 1.24, 0.0), green_metal)
+	for bp in [Vector3(-3.6, S + 0.24, 202.7), Vector3(-3.1, S + 0.2, 203.3), Vector3(-3.85, S + 0.22, 207.2), Vector3(0.0, S + 0.22, 170.9)]:
+		var mi := _vis_sphere(grp, 0.32, bp, bag)
+		mi.scale = Vector3(1.0, 0.72, 1.15)
+	# Puddles.
+	for pd in [[-1.8, 199.0, 2.2, 1.4], [-0.6, 188.0, 1.4, 2.6], [-2.6, 181.0, 1.8, 1.0], [5.0, 145.0, 3.0, 2.0], [-1.0, 160.0, 2.0, 1.6]]:
+		_vis_box(grp, Vector3(float(pd[2]), 0.012, float(pd[3])), Vector3(float(pd[0]), S + 0.006, float(pd[1])), puddle)
+	# Steam vent.
+	_vis_box(grp, Vector3(0.9, 0.03, 0.6), Vector3(-1.2, S + 0.015, 194.0), mats["steel"])
+	_add_steam(grp, Vector3(-1.2, S + 0.05, 194.0))
+	# Pink neon blade sign off the west block, and a cyan one on the east block.
+	_vis_box(grp, Vector3(0.9, 3.0, 0.14), Vector3(-4.05, S + 6.0, 193.0), mats["wall_obsidian"])
+	_vis_box(grp, Vector3(0.7, 2.6, 0.18), Vector3(-4.0, S + 6.0, 193.0), neon_pink)
+	_add_omni(grp, Vector3(-3.0, S + 5.0, 193.0), Color(1.0, 0.3, 0.6), 2.6, 12.0)
+	_vis_box(grp, Vector3(0.12, 0.5, 2.4), Vector3(0.44, S + 3.6, 186.0), neon_cyan)
+	_add_omni(grp, Vector3(-0.8, S + 3.4, 186.0), Color(0.3, 0.9, 1.0), 1.7, 9.5)
+	# Caged wall lamp over the alley's dead end, where Nocturne starts.
+	_vis_box(grp, Vector3(0.3, 0.22, 0.36), Vector3(0.3, S + 3.3, 207.5), sodium)
+	_add_omni(grp, Vector3(-0.6, S + 3.0, 207.5), Color(1.0, 0.72, 0.46), 2.4, 12.0)
+	# Crates against the east wall.
+	_solid_box(grp, Vector3(1.0, 1.0, 1.0), Vector3(-0.1, S + 0.5, 186.6), crate)
+	_solid_box(grp, Vector3(0.7, 0.7, 0.7), Vector3(-0.25, S + 0.35, 185.4), crate)
+	# Kitchen door on the west block, with a caged lamp: the smoker's spot.
+	_vis_box(grp, Vector3(0.08, 2.2, 1.1), Vector3(-4.46, S + 1.1, 176.6), rust)
+	_vis_box(grp, Vector3(0.3, 0.2, 0.3), Vector3(-4.3, S + 2.7, 176.6), sodium)
+	_add_omni(grp, Vector3(-3.6, S + 2.6, 176.6), Color(1.0, 0.7, 0.4), 2.2, 9.5)
+	_solid_box(grp, Vector3(0.45, 0.45, 0.45), Vector3(-4.1, S + 0.225, 174.9), crate)
+	# Drainpipes, AC units, overhead cables.
+	_vis_cyl(grp, 0.09, 0.09, 22.0, Vector3(-4.35, S + 11.0, 188.0), rust, 10)
+	_vis_cyl(grp, 0.09, 0.09, 28.0, Vector3(0.35, S + 14.0, 197.0), rust, 10)
+	for ac in [[0.2, 200.5, 3.2], [0.2, 182.0, 6.6], [-4.2, 199.0, 9.8]]:
+		_vis_box(grp, Vector3(0.7, 0.7, 1.0), Vector3(float(ac[0]), S + float(ac[2]), float(ac[1])), mats["steel"])
+	for cz in [203.0, 189.0, 179.0]:
+		var cable := _vis_cyl(grp, 0.02, 0.02, 5.2, Vector3(-2.0, S + 7.0 + fmod(cz, 3.0), cz), mats["steel"], 6)
+		cable.rotation_degrees = Vector3(0.0, 0.0, 88.0)
+	# Fire escape down the east block.
+	var fe_x := -0.2
+	for k in 4:
+		var y := S + 4.2 + float(k) * 3.4
+		_vis_box(grp, Vector3(1.4, 0.08, 4.0), Vector3(fe_x, y, 180.0), rust)
+		_vis_box(grp, Vector3(0.05, 0.9, 4.0), Vector3(fe_x - 0.68, y + 0.45, 180.0), rust)
+		var st := _vis_box(grp, Vector3(0.9, 0.06, 3.9), Vector3(fe_x - 0.1, y + 1.7, 180.0), rust)
+		st.rotation_degrees = Vector3(40.0 if k % 2 == 0 else -40.0, 0.0, 0.0)
+
+	# --- Loading yard at the tower's foot (x -4.5..16, z 137..168) ---
+	# Box truck (full cover).
+	_solid_box(grp, Vector3(2.5, 3.35, 6.0), Vector3(3.7, S + 1.675, 156.0), truck_box)
+	_vis_box(grp, Vector3(2.54, 0.4, 6.04), Vector3(3.7, S + 0.45, 156.0), mats["wall_obsidian"])
+	_solid_box(grp, Vector3(2.4, 2.5, 2.0), Vector3(3.7, S + 1.25, 152.0), mats["wall_obsidian"])
+	_vis_box(grp, Vector3(2.2, 0.8, 0.05), Vector3(3.7, S + 1.85, 150.98), mats["glass"])
+	for hx in [2.8, 4.6]:
+		_vis_box(grp, Vector3(0.35, 0.16, 0.05), Vector3(hx, S + 0.95, 150.97), mats["gold_glow"])
+	for wz in [151.9, 157.8]:
+		for wx in [2.42, 4.98]:
+			var w := _vis_cyl(grp, 0.48, 0.48, 0.32, Vector3(wx, S + 0.48, wz), mats["wall_obsidian"], 16)
+			w.rotation_degrees = Vector3(0.0, 0.0, 90.0)
+	# Crates: a low stack and a tall one by the west wall.
+	_solid_box(grp, Vector3(1.2, 1.0, 1.2), Vector3(-2.2, S + 0.5, 154.0), crate)
+	_solid_box(grp, Vector3(1.0, 1.0, 1.0), Vector3(-1.0, S + 0.5, 154.4), crate)
+	_solid_box(grp, Vector3(1.4, 2.2, 1.4), Vector3(-2.6, S + 1.1, 145.0), crate)
+	# Concrete barriers.
+	_solid_box(grp, Vector3(3.0, 0.85, 0.6), Vector3(9.0, S + 0.425, 159.5), block)
+	_solid_box(grp, Vector3(3.0, 0.85, 0.6), Vector3(14.0, S + 0.425, 155.5), block)
+	# Oil drums.
+	for dr in [Vector3(14.7, 0.0, 147.0), Vector3(14.7, 0.0, 147.75), Vector3(14.05, 0.0, 147.35)]:
+		_solid_cyl(grp, 0.3, 0.3, 0.9, Vector3(dr.x, S + 0.45, dr.z), rust, 16)
+	# Security booth.
+	_solid_box(grp, Vector3(2.2, 2.6, 2.2), Vector3(13.8, S + 1.3, 164.2), mats["wall_obsidian"])
+	_vis_box(grp, Vector3(2.26, 0.7, 2.26), Vector3(13.8, S + 1.75, 164.2), cool_win)
+	_vis_box(grp, Vector3(2.6, 0.14, 2.6), Vector3(13.8, S + 2.67, 164.2), mats["steel"])
+	_add_omni(grp, Vector3(13.8, S + 3.2, 162.6), Color(0.6, 0.8, 1.0), 1.0, 8.0)
+	# Sodium lamp post.
+	_vis_cyl(grp, 0.1, 0.14, 7.0, Vector3(7.5, S + 3.5, 166.2), mats["steel"], 12)
+	_vis_box(grp, Vector3(1.4, 0.12, 0.12), Vector3(7.0, S + 7.0, 166.2), mats["steel"])
+	_vis_box(grp, Vector3(0.6, 0.16, 0.34), Vector3(6.4, S + 6.92, 166.2), sodium)
+	var pole := _add_omni(grp, Vector3(6.4, S + 6.4, 165.6), Color(1.0, 0.62, 0.3), 1.9, 18.0)
+	pole.omni_attenuation = 0.55
+	# Security floodlight high on the tower wall, washing the yard in cold light.
+	_vis_box(grp, Vector3(1.2, 0.5, 0.6), Vector3(4.5, S + 9.0, 137.4), mats["steel"])
+	_vis_box(grp, Vector3(1.0, 0.36, 0.06), Vector3(4.5, S + 8.95, 137.72), _glow_mat(Color(0.85, 0.92, 1.0), 4.0))
+	# Low attenuation: a broad wash over the yard rather than a hot spot under the lamp.
+	var flood := _add_omni(grp, Vector3(4.5, S + 8.0, 141.0), Color(0.78, 0.86, 1.0), 1.25, 26.0)
+	flood.omni_attenuation = 0.4
+
+	# --- Tower base: loading dock, shutter door, service door ---
+	_solid_box(grp, Vector3(8.0, 1.1, 3.0), Vector3(0.5, S + 0.55, 138.5), block)
+	_vis_box(grp, Vector3(8.02, 0.05, 0.2), Vector3(0.5, S + 1.1, 139.92), hazard)
+	for bx in [-2.0, 3.0]:
+		_vis_box(grp, Vector3(0.6, 0.5, 0.2), Vector3(bx, S + 0.6, 140.06), mats["wall_obsidian"])
+	_vis_box(grp, Vector3(6.0, 3.6, 0.1), Vector3(0.5, S + 2.9, 137.06), shed)
+	_vis_box(grp, Vector3(6.6, 0.4, 0.4), Vector3(0.5, S + 4.9, 137.2), mats["steel"])
+	_vis_box(grp, Vector3(0.8, 0.2, 0.3), Vector3(0.5, S + 5.3, 137.25), sodium)
+	var dock_lamp := _add_omni(grp, Vector3(0.5, S + 5.0, 139.0), Color(1.0, 0.66, 0.34), 1.3, 12.0)
+	dock_lamp.omni_attenuation = 0.6
+	_vis_box(grp, Vector3(1.1, 2.2, 0.08), Vector3(6.4, S + 1.1, 137.05), rust)
+	_vis_box(grp, Vector3(0.22, 0.14, 0.2), Vector3(6.4, S + 2.45, 137.15), mats["red_glow"])
+	lamps.append({"pos": Vector3(6.4, S + 0.1, 138.4), "mat": mats["red_glow"]})
+	for px in [-3.6, 14.6]:
+		_vis_cyl(grp, 0.14, 0.14, 14.0, Vector3(px, S + 7.0, 137.2), mats["steel"], 10)
+	# Frosted ground-floor windows along the tower's back.
+	for wx in [-12.0, -8.0, 13.0]:
+		_vis_box(grp, Vector3(2.6, 1.2, 0.05), Vector3(wx, S + 5.6, 137.03), cool_win)
+
+	# --- Freight lift ---
+	# Hazard frame on the yard where the car lands, and a call post.
+	_vis_box(grp, Vector3(3.4, 0.012, 0.22), Vector3(LIFT_POS.x, S + 0.006, LIFT_POS.z + 1.55), hazard)
+	for sx in [-1.0, 1.0]:
+		_vis_box(grp, Vector3(0.22, 0.012, 3.0), Vector3(LIFT_POS.x + sx * 1.6, S + 0.006, LIFT_POS.z + 0.1), hazard)
+	_vis_cyl(grp, 0.06, 0.06, 1.3, Vector3(LIFT_POS.x + 2.1, S + 0.65, LIFT_POS.z + 1.9), mats["steel"], 8)
+	_vis_box(grp, Vector3(0.22, 0.32, 0.12), Vector3(LIFT_POS.x + 2.1, S + 1.35, LIFT_POS.z + 1.9), mats["steel"])
+	_vis_sphere(grp, 0.05, Vector3(LIFT_POS.x + 2.1, S + 1.42, LIFT_POS.z + 1.96), mats["cyan_glow"])
+	var lift := _ServiceLift.new() as Node3D
+	lift.name = "FreightLift"
+	lift.position = Vector3(LIFT_POS.x, 0.0, LIFT_POS.z)
+	grp.add_child(lift)
+	lift.call("setup", S, 0.0, mats)
+	return lift
+
+
+static func _glow_mat(col: Color, energy: float) -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = col
+	m.roughness = 0.72
+	m.emission_enabled = true
+	m.emission = col
+	m.emission_energy_multiplier = energy
+	return m
+
+
+## A slow plume of steam rising from a street grate.
+static func _add_steam(parent: Node3D, pos: Vector3) -> void:
+	var p := CPUParticles3D.new()
+	p.position = pos
+	p.amount = 18
+	p.lifetime = 3.6
+	p.preprocess = 3.6
+	p.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	p.emission_box_extents = Vector3(0.35, 0.02, 0.22)
+	p.direction = Vector3.UP
+	p.spread = 12.0
+	p.initial_velocity_min = 0.5
+	p.initial_velocity_max = 0.9
+	p.gravity = Vector3(0.12, 0.25, 0.0)
+	p.damping_min = 0.1
+	p.damping_max = 0.2
+	p.scale_amount_min = 0.7
+	p.scale_amount_max = 1.2
+	var curve := Curve.new()
+	curve.add_point(Vector2(0.0, 0.5))
+	curve.add_point(Vector2(1.0, 2.4))
+	p.scale_amount_curve = curve
+	var grad := Gradient.new()
+	grad.set_color(0, Color(0.8, 0.82, 0.86, 0.0))
+	grad.set_color(1, Color(0.8, 0.82, 0.86, 0.0))
+	grad.add_point(0.18, Color(0.8, 0.82, 0.86, 0.22))
+	p.color_ramp = grad
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.9, 0.9)
+	var m := StandardMaterial3D.new()
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	m.vertex_color_use_as_albedo = true
+	m.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
+	var tex := GradientTexture2D.new()
+	var tg := Gradient.new()
+	tg.set_color(0, Color(1, 1, 1, 1))
+	tg.set_color(1, Color(1, 1, 1, 0))
+	tex.gradient = tg
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.0, 0.5)
+	tex.width = 64
+	tex.height = 64
+	m.albedo_texture = tex
+	quad.material = m
+	p.mesh = quad
+	p.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(p)
 
 
 static func _build_conservatory(parent: Node3D, mats: Dictionary, lamps: Array[Dictionary]) -> void:
@@ -1262,7 +1679,7 @@ static func _build_tower_podium(parent: Node3D, mats: Dictionary) -> void:
 	var grp := Node3D.new()
 	grp.name = "TowerPodium"
 	parent.add_child(grp)
-	var body: Material = mats["spire_body"]
+	var body: Material = mats["tower_windows"]
 	var g_bot := GALLERY_OFF.y - 0.8
 	_vis_box(grp, Vector3(24.8, g_bot + 1.0, 42.0), Vector3(0.0, (g_bot - 1.0) * 0.5, -25.0 + GALLERY_OFF.z), body)
 	var c_bot := CONSERV_OFF.y - 0.8

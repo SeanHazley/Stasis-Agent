@@ -1,6 +1,6 @@
 extends SceneTree
 
-## Dev helper: frame-time survey. Visits every arena (mid-wave) and stations along each
+## Dev helper: frame-time survey. Visits stations along each
 ## story mission with vsync off, pans the camera, and prints avg FPS, 1% low, worst
 ## frame, CPU/GPU render time and draw calls per station. Run windowed:
 ##   godot --path . --resolution 1920x1080 -s tests/perf_probe.gd [-- <station filter>]
@@ -122,17 +122,11 @@ func _run() -> void:
 			(n as CanvasItem).visible = false
 		await _sample("title+no_menu")
 		await _ablate("title")
-	# Arenas, mid-wave.
-	for env in ["dockyard", "citadel", "foundry", "rooftop"]:
-		if not _filter.is_empty() and ("arena_" + env).find(_filter) < 0:
-			continue
-		RunCfg.selected_env = env
-		_m.call("start_run")
-		await _wait(240)
-		await _sample("arena_" + env)
 	# Story missions.
 	var stations := {
 		"story_penthouse": [
+			["pent_alley", Vector3(-2.0, -84.9, 200.0)],
+			["pent_yard", Vector3(6.0, -84.9, 150.0)],
 			["pent_dock", Vector3(0.0, 0.1, 66.0)],
 			["pent_ballroom", Vector3(0.0, 0.1, 36.0)],
 			["pent_staircase", Vector3(0.0, 2.35, -10.0)],

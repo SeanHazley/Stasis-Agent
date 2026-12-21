@@ -15,7 +15,7 @@ func _initialize() -> void:
 	_out = args[0] if args.size() > 0 else "user://kind_shots"
 	DirAccess.make_dir_recursive_absolute(_out)
 	RunCfg.intro_completed = true
-	RunCfg.selected_env = "dockyard"
+	RunCfg.selected_story_level = "story_penthouse"
 	_main = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(_main)
 	current_scene = _main
@@ -35,7 +35,11 @@ func _shot(name: String) -> void:
 
 func _run() -> void:
 	await _wait(30)
-	_main.call("start_run")
+	_main.call("start_story_mode", "story_penthouse")
+	_main.call("end_story_cutscene", true)
+	var _hud_root := _main.get_node_or_null("HUD/Root")
+	if _hud_root and _hud_root.has_method("stop_story_cutscene"):
+		_hud_root.call("stop_story_cutscene")
 	await _wait(20)
 	for n in get_nodes_in_group("enemy"):
 		n.queue_free()
@@ -78,17 +82,4 @@ func _run() -> void:
 	cam.global_position = Vector3(3.6, 2.0, 4.2)
 	cam.look_at(Vector3(5.0, 1.2, 1.0))
 	await _shot("k04_jugg_helmet_off")
-	# New-threat banner over live play.
-	for e in made:
-		(e as Node).queue_free()
-	cam.queue_free()
-	p.visible = true
-	p.set_physics_process(true)
-	p.set_process(true)
-	hud.visible = true
-	_main.set("wave", 4)
-	_main.set("_seen_kinds", {"breacher": true, "grenadier": true})
-	_main.call("_spawn_wave")
-	await _wait(70)
-	await _shot("k05_threat_banner")
 	quit(0)

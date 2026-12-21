@@ -57,9 +57,7 @@ const HEAD_LAYER := 8
 
 signal string_finished(count: int)
 signal execute_denied(reason: String)
-signal gel_changed(new_total: int, delta_amount: int)
 signal weapon_changed(weapon_id: String)
-signal upgrade_purchased(item_id: String)
 signal weapon_locked(weapon_id: String)
 signal hit_confirmed(kind: String)
 signal damage_taken(from_world: Vector3, amount: float)
@@ -81,7 +79,6 @@ var aiming := false
 var story_mode := false
 var deny_flash := 0.0
 var hurt_flash := 0.0
-var gel_flash := 0.0
 var leap_flash := 0.0
 var shot_log: Array[Dictionary] = []
 var execute_gauge := 1.0
@@ -110,13 +107,16 @@ var leap_phase := "none"
 var menu_open := false
 ## Scripted moment (story endings): no control, but the world and camera keep running.
 var cutscene_lock := false
+## Riding the service lift: planted on the car, free to look, aim and shoot, not to walk.
+var ride_lock := false
+var _ride_lift: Node3D = null
+var _ride_off := Vector3.ZERO
 var in_main_menu := false
 var menu_preview_yaw := PI - 0.34
 var menu_cam_stage := "main"
 var menu_cam_t := 0.0
 
-# Gels, Weapons, Ammo & Augment Upgrades
-var gels := 3
+# Weapons, Ammo & Upgrades
 var owned_weapons: Array[String] = ["pistol"]
 const MAX_GUNS := 2
 ## A weapon pickup Nocturne is standing on while both gun slots are full ([E] swaps).
@@ -314,7 +314,6 @@ func _install_inputs() -> void:
 	_bind("focus", [_key(KEY_X)])
 	_bind("dodge", [_key(KEY_SPACE)])
 	_bind("swap_shoulder", [_mouse(MOUSE_BUTTON_MIDDLE)])
-	_bind("toggle_menu", [_key(KEY_TAB), _key(KEY_B), _key(KEY_M)])
 	_bind("weapon_1", [_key(KEY_1)])
 	_bind("weapon_2", [_key(KEY_2)])
 
@@ -338,6 +337,28 @@ func _mouse(button: MouseButton) -> InputEventMouseButton:
 	var event := InputEventMouseButton.new()
 	event.button_index = button
 	return event
+
+
+## Called by the service lift as its gates close.
+func begin_ride(lift: Node3D) -> void:
+	if in_cover:
+		exit_cover()
+	ride_lock = true
+	_ride_lift = lift
+	var off := global_position - (lift.call("car_origin") as Vector3)
+	# Stand on the floor, clear of the rails.
+	var lim := 1.0
+	_ride_off = Vector3(clampf(off.x, -lim, lim), 0.0, clampf(off.z, -lim, lim))
+	velocity = Vector3.ZERO
+
+
+func end_ride() -> void:
+	ride_lock = false
+	_ride_lift = null
+
+
+func is_riding() -> bool:
+	return ride_lock
 
 
 func is_leaping() -> bool:
@@ -372,7 +393,6 @@ func reset_for_run(spawn_pos: Vector3) -> void:
 	aim_enemy = null
 	deny_flash = 0.0
 	hurt_flash = 0.0
-	gel_flash = 0.0
 	leap_flash = 0.0
 	execute_gauge = 1.0
 	adrenaline = 1.0
@@ -463,7 +483,6 @@ func reset_for_run(spawn_pos: Vector3) -> void:
 	_post_leap_freeze = 0.0
 	_headshot_freeze = 0.0
 	_execute_token += 1
-	gels = 3
 	owned_weapons = ["pistol"]
 	equipped_weapon = "pistol"
 	upgrades.clear()
@@ -474,6 +493,8 @@ func reset_for_run(spawn_pos: Vector3) -> void:
 	in_main_menu = false
 	menu_open = false
 	cutscene_lock = false
+	ride_lock = false
+	_ride_lift = null
 	Engine.time_scale = 1.0
 	if is_inside_tree():
 		get_tree().set_meta("executing", false)
@@ -717,22 +738,6 @@ func has_upgrade(up_id: String) -> bool:
 	return bool(upgrades.get(up_id, false))
 
 
-func get_gel_magnet_range() -> float:
-	return 10.5 if has_upgrade("dash_magnet") else 5.2
-
-
-func collect_gel(amount: int) -> void:
-	if amount <= 0:
-		return
-	gels += amount
-	gel_flash = 1.0
-	_play("tag", 1.28, -5.0)
-	if has_upgrade("enh_vampiric"):
-		health = minf(100.0, health + 12.0)
-		adrenaline = minf(1.0, adrenaline + 0.20)
-	gel_changed.emit(gels, amount)
-
-
 func gun_slots_full_for(weapon_id: String) -> bool:
 	return not owned_weapons.has(weapon_id) and owned_weapons.size() >= MAX_GUNS
 
@@ -754,28 +759,6 @@ func _swap_out_for(weapon_id: String) -> void:
 		var wp := _WeaponPickupScript.spawn(self, drop, old, str(spec.get("short_name", old.to_upper())))
 		if wp:
 			wp.call("mark_dropped", mag, res)
-
-
-func buy_or_equip_weapon(weapon_id: String) -> String:
-	if not WeaponCatalog.WEAPONS.has(weapon_id):
-		return "invalid"
-	if owned_weapons.has(weapon_id):
-		equip_weapon(weapon_id)
-		return "equipped"
-	var cost := int(WeaponCatalog.WEAPONS[weapon_id].get("cost", 0))
-	if gels < cost:
-		deny_flash = 1.0
-		_play("deny", 0.9, -7.0)
-		return "insufficient"
-	gels -= cost
-	_swap_out_for(weapon_id)
-	owned_weapons.append(weapon_id)
-	_init_weapon_ammo(weapon_id, true)
-	equip_weapon(weapon_id)
-	_play("execute", 1.15, -4.0)
-	gel_changed.emit(gels, -cost)
-	upgrade_purchased.emit(weapon_id)
-	return "bought"
 
 
 func equip_weapon(weapon_id: String) -> bool:
@@ -800,29 +783,6 @@ func equip_weapon(weapon_id: String) -> bool:
 	return true
 
 
-func buy_upgrade(up_id: String, cost: int) -> String:
-	if has_upgrade(up_id):
-		return "already_owned"
-	if gels < cost:
-		deny_flash = 1.0
-		_play("deny", 0.9, -7.0)
-		return "insufficient"
-	gels -= cost
-	upgrades[up_id] = true
-	if up_id == "mark_slot4":
-		MAX_TAGS = 4
-	# Installing a weapon upgrade also tops off that weapon's mag and reserve.
-	for wid in WeaponCatalog.WEAPON_ORDER:
-		var ups: Array = (WeaponCatalog.WEAPONS[wid] as Dictionary).get("upgrades", [])
-		for u in ups:
-			if str((u as Dictionary).get("id", "")) == up_id:
-				refill_weapon_ammo(wid, -1, true)
-	_play("execute", 1.22, -4.0)
-	gel_changed.emit(gels, -cost)
-	upgrade_purchased.emit(up_id)
-	return "bought"
-
-
 func cycle_weapon(dir: int) -> void:
 	if owned_weapons.size() <= 1:
 		return
@@ -836,11 +796,12 @@ func cycle_weapon(dir: int) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if in_main_menu:
 		return
-	if event.is_action_pressed("toggle_menu"):
-		return
 	if menu_open:
 		return
 	if cutscene_lock and not event.is_action_pressed("ui_cancel"):
+		return
+	if ride_lock and (event.is_action_pressed("cover") or event.is_action_pressed("dodge")
+			or event.is_action_pressed("execute") or event.is_action_pressed("takedown")):
 		return
 	if event.is_action_pressed("ui_cancel"):
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -861,7 +822,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_tree().reload_current_scene()
 		return
 	var arena := get_tree().get_first_node_in_group("match")
-	if arena and (bool(arena.get("tutorial_complete")) or bool(arena.get("run_victory")) or bool(arena.get("story_complete"))):
+	if arena and bool(arena.get("story_complete")):
 		if event is InputEventKey and event.pressed and not event.echo:
 			var kc := (event as InputEventKey).keycode
 			if kc == KEY_M and arena.has_method("return_to_main_menu"):
@@ -873,7 +834,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				get_tree().set_meta("executing", false)
 				get_tree().reload_current_scene()
 				return
-		if bool(arena.get("run_victory")) or bool(arena.get("story_complete")):
+		if bool(arena.get("story_complete")):
 			return
 	if event is InputEventMouseButton and event.pressed:
 		if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED:
@@ -936,7 +897,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if w_id != equipped_weapon:
 					equip_weapon(w_id)
 			else:
-				# Number keys never spend gels; purchases happen in the Armory.
+				# Empty slot: nothing to switch to.
 				deny_flash = 1.0
 				_play("deny", 0.9, -9.0)
 				weapon_locked.emit(w_id)
@@ -949,7 +910,11 @@ func _physics_process(delta: float) -> void:
 		return
 	_prev_phys_pos = global_position
 	if not dead:
-		if cutscene_lock:
+		if ride_lock and is_instance_valid(_ride_lift):
+			# The lift has already moved this tick (it runs first): stand on its floor.
+			global_position = (_ride_lift.call("car_origin") as Vector3) + _ride_off
+			velocity = Vector3.ZERO
+		elif cutscene_lock:
 			velocity = Vector3(0.0, velocity.y - 20.0 * delta if not is_on_floor() else 0.0, 0.0)
 			move_and_slide()
 			rotation.y = yaw
@@ -974,7 +939,6 @@ func _process(delta: float) -> void:
 	_headshot_freeze = maxf(0.0, _headshot_freeze - real)
 	if _melee_t >= 0.0:
 		_tick_melee(real)
-	gel_flash = move_toward(gel_flash, 0.0, real * 2.4)
 	leap_flash = move_toward(leap_flash, 0.0, real * 2.0)
 	var want_aim := not dead and not in_main_menu and not menu_open and not reloading and _melee_t < 0.0 and not cutscene_lock and Input.is_action_pressed("aim") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED
 	aiming = want_aim
@@ -1080,7 +1044,8 @@ func _process(delta: float) -> void:
 			elif crouching:
 				stride_len = lerpf(0.92, 1.12, clampf(speed / CROUCH_SPEED, 0.0, 1.0))
 			else:
-				stride_len = lerpf(1.34, 2.24, clampf((speed - 2.0) / maxf(SPRINT_SPEED - 2.0, 0.1), 0.0, 1.0))
+				# Long, unhurried strides: ~2 cycles/s at a jog, ~2.4 at a sprint (no scurrying).
+				stride_len = lerpf(1.75, 3.5, clampf((speed - 1.5) / maxf(SPRINT_SPEED - 1.5, 0.1), 0.0, 1.0))
 			_stride_phase = fposmod(_stride_phase + (speed * real / maxf(stride_len, 0.5)) * TAU, TAU)
 			_move_blend = lerpf(_move_blend, clampf(speed / 1.35, 0.0, 1.0), 1.0 - exp(-14.0 * real))
 			_bob = _stride_phase / 2.2
@@ -1101,7 +1066,7 @@ func _update_focus(real_delta: float) -> void:
 
 func hurt(amount: float, from_world: Vector3 = Vector3.ZERO) -> void:
 	var arena := get_tree().get_first_node_in_group("match") if is_inside_tree() else null
-	if dead or in_main_menu or menu_open or _grace > 0.0 or dodging or (arena != null and (bool(arena.get("run_victory")) or bool(arena.get("story_complete")))):
+	if dead or in_main_menu or menu_open or _grace > 0.0 or dodging or (arena != null and bool(arena.get("story_complete"))):
 		return
 	var mult := 1.0
 	if has_upgrade("pain_armor"):
@@ -2359,8 +2324,6 @@ func _on_enemy_died(enemy: Node3D) -> void:
 		_renumber()
 	if cause == "head":
 		reward_shot(true, true)
-		if equipped_weapon == "coilgun" and has_upgrade("coil_recycler") and randf() < 0.5:
-			collect_gel(1)
 	elif cause == "body":
 		reward_shot(true, false)
 	_refresh_mark_colors()
@@ -2553,7 +2516,6 @@ func _melee_contact() -> void:
 	execute_gauge = 1.0
 	if has_upgrade("td_siphon"):
 		health = minf(100.0, health + 35.0)
-		collect_gel(1)
 	var victim := _melee_victim
 	if victim == null or not is_instance_valid(victim) or bool(victim.get("dead")):
 		return
@@ -3490,18 +3452,23 @@ func _animate_avatar(real_dt: float) -> void:
 		var mv := _move_blend
 
 		# Idle / planted stance (blended seamlessly with crouch_blend; boots planted on floor)
-		var idle_l_leg := lerpf(10.0 if aiming else 4.0, 60.0, cb)
-		var idle_r_leg := lerpf(-10.0 if aiming else -6.0, 44.0, cb)
-		var idle_l_shin := lerpf(-10.0 if aiming else -6.0, -102.0, cb)
-		var idle_r_shin := lerpf(-6.0 if aiming else -8.0, -104.0, cb)
-		var idle_y := lerpf(breath * 0.006, -0.30 + breath * 0.004, cb)
+		# Relaxed standing: weight settled on the right leg, left knee eased and foot a touch
+		# forward, slow weight sway. Squares up when aiming.
+		var relax := (0.0 if (aiming or executing) else 1.0) * (1.0 - cb)
+		var sway := sin(_idle_t * 0.42) * 0.25
+		var idle_l_leg := lerpf(10.0 if aiming else lerpf(4.0, 10.0 + sway * 4.0, relax), 60.0, cb)
+		var idle_r_leg := lerpf(-10.0 if aiming else lerpf(-6.0, -2.0, relax), 44.0, cb)
+		var idle_l_shin := lerpf(-10.0 if aiming else lerpf(-6.0, -21.0 - sway * 6.0, relax), -102.0, cb)
+		var idle_r_shin := lerpf(-6.0 if aiming else lerpf(-8.0, -3.0, relax), -104.0, cb)
+		var idle_y := lerpf(breath * 0.006 - relax * 0.006, -0.30 + breath * 0.004, cb)
 		var long_gun := _gun_butt_z > 0.05
 		var aim_lean := (-6.0 if long_gun else -5.0) if (aiming or executing) else 0.0
 		var aim_blade := (-12.0 if long_gun else -3.0) if (aiming or executing) else -4.0
 		var idle_torso := Vector3(lerpf(breath * (0.6 if aiming else 1.4) + aim_lean, -18.0 + breath * 0.8, cb), aim_blade + torso_aim_twist, 0.0)
-		var idle_l_arm_x := lerpf(12.0 + breath * 1.5, 18.0, cb)
+		idle_torso.z = -3.2 * relax * (1.0 + sway)
+		var idle_l_arm_x := lerpf(lerpf(12.0, 5.0, relax) + breath * 1.5, 18.0, cb)
 		var idle_l_arm_z := lerpf(6.0, 8.0, cb)
-		var idle_l_fore_x := lerpf(26.0, 44.0, cb)
+		var idle_l_fore_x := lerpf(lerpf(26.0, 15.0, relax), 44.0, cb)
 
 		# Turn-in-place foot shuffle when rotating camera past stationary hips
 		if _turn_step_t > 0.001 and mv < 0.25:
@@ -3517,31 +3484,34 @@ func _animate_avatar(real_dt: float) -> void:
 		var ph := _stride_phase * stride_sign
 		var stride := sin(ph) * minf(move_ratio, 1.25)
 		var cph := cos(ph)
-		var stand_swing := lerpf(33.0, 50.0, run) * (0.42 + 0.58 * absf(fwd_amt))
+		var stand_swing := lerpf(40.0, 58.0, run) * (0.42 + 0.58 * absf(fwd_amt))
 		var mv_l_leg := lerpf(stride * stand_swing, 58.0 + stride * 20.0, cb)
 		var mv_r_leg := lerpf(-stride * stand_swing, 42.0 - stride * 20.0, cb)
 		var knee_amp := minf(move_ratio, 1.15) * lerpf(1.0, 1.45, run)
-		var stand_l_shin := -clampf(6.0 + maxf(0.0, cph) * 44.0 * knee_amp + maxf(0.0, -sin(ph)) * 18.0 * knee_amp, 4.0, 84.0)
-		var stand_r_shin := -clampf(6.0 + maxf(0.0, -cph) * 44.0 * knee_amp + maxf(0.0, sin(ph)) * 18.0 * knee_amp, 4.0, 84.0)
+		var stand_l_shin := -clampf(6.0 + maxf(0.0, cph) * 54.0 * knee_amp + maxf(0.0, -sin(ph)) * 16.0 * knee_amp, 4.0, 96.0)
+		var stand_r_shin := -clampf(6.0 + maxf(0.0, -cph) * 54.0 * knee_amp + maxf(0.0, sin(ph)) * 16.0 * knee_amp, 4.0, 96.0)
 		var crouch_l_shin := -100.0 - maxf(0.0, cph) * 18.0 * minf(move_ratio, 1.15)
 		var crouch_r_shin := -100.0 - maxf(0.0, -cph) * 18.0 * minf(move_ratio, 1.15)
 		var mv_l_shin := lerpf(stand_l_shin, crouch_l_shin, cb)
 		var mv_r_shin := lerpf(stand_r_shin, crouch_r_shin, cb)
-		var mv_y := lerpf(absf(sin(ph)) * lerpf(0.028, 0.052, run) * minf(move_ratio, 1.0) - run * 0.036, -0.30 + absf(sin(ph)) * 0.022 * minf(move_ratio, 1.0), cb)
-		var lean_pitch := lerpf(lerpf(-5.0, -15.5, run) * minf(move_ratio, 1.2) * (1.0 if fwd_amt >= -0.2 else -0.45), -18.0, cb)
-		var counter_twist := -stride * lerpf(7.5, 11.5, run) * (1.0 - cb * 0.35)
+		var mv_y := lerpf(absf(sin(ph)) * lerpf(0.040, 0.060, run) * minf(move_ratio, 1.0) - run * 0.036, -0.30 + absf(sin(ph)) * 0.022 * minf(move_ratio, 1.0), cb)
+		var lean_pitch := lerpf(lerpf(-7.0, -15.5, run) * minf(move_ratio, 1.2) * (1.0 if fwd_amt >= -0.2 else -0.45), -18.0, cb)
+		var counter_twist := -stride * lerpf(10.0, 13.0, run) * (1.0 - cb * 0.35)
 		var mv_torso := Vector3(lean_pitch - _lean_fwd * 0.85, torso_aim_twist + counter_twist, -_lean_side * 0.35)
-		var mv_l_arm_x := lerpf(10.0 - stride * lerpf(28.0, 52.0, run), 20.0 - stride * 14.0, cb)
+		var mv_l_arm_x := lerpf(8.0 - stride * lerpf(38.0, 58.0, run), 20.0 - stride * 14.0, cb)
 		var mv_l_arm_z := lerpf(7.0 + run * 4.0, 8.0, cb)
-		var mv_l_fore_x := lerpf(28.0 + maxf(0.0, -stride) * 20.0 + run * 40.0, 44.0, cb)
+		var mv_l_fore_x := lerpf(30.0 + maxf(0.0, -stride) * 28.0 + run * 40.0, 44.0, cb)
 
 		l_leg_x = lerpf(idle_l_leg, mv_l_leg, mv)
 		r_leg_x = lerpf(idle_r_leg, mv_r_leg, mv)
 		l_leg_z = side_amt * sin(ph) * 11.0 * minf(move_ratio, 1.0) * mv * (1.0 - cb * 0.5)
 		r_leg_z = -l_leg_z
+		# Standing feet sit about shoulder width apart rather than together.
+		l_leg_z += -6.0 * relax * (1.0 - mv)
+		r_leg_z += 3.5 * relax * (1.0 - mv)
 		l_shin_x = lerpf(idle_l_shin, mv_l_shin, mv)
 		r_shin_x = lerpf(idle_r_shin, mv_r_shin, mv)
-		target_pos = Vector3(0.0, lerpf(idle_y, mv_y, mv), 0.0)
+		target_pos = Vector3(0.032 * relax * (1.0 + sway) * (1.0 - mv), lerpf(idle_y, mv_y, mv), 0.0)
 		torso_rot = idle_torso.lerp(mv_torso, mv)
 		torso_rot.x -= _lean_fwd * (1.0 - mv) * 0.55
 		# Grounded pivot lean & athletic turn banking
@@ -3550,7 +3520,7 @@ func _animate_avatar(real_dt: float) -> void:
 		pelvis_rot = Vector3(
 			0.0,
 			stride * lerpf(5.5, 9.5, run) * mv * (1.0 - cb * 0.4),
-			cph * lerpf(2.0, 3.8, run) * mv * (1.0 - cb * 0.5)
+			cph * lerpf(2.0, 3.8, run) * mv * (1.0 - cb * 0.5) + 3.5 * relax * (1.0 - mv)
 		)
 		l_arm_x = lerpf(idle_l_arm_x, mv_l_arm_x, mv)
 		l_arm_z = lerpf(idle_l_arm_z, mv_l_arm_z, mv)
@@ -3667,8 +3637,8 @@ func _animate_avatar(real_dt: float) -> void:
 			hold = GUN_HOLD_POS + Vector3(0.0, lerpf(breath * 0.006, -0.26 + breath * 0.004, crouch_blend), lerpf(0.0, -0.05, crouch_blend))
 			if _carry > 0.0:
 				var two_h := equipped_weapon in ["smg", "shotgun", "rifle", "coilgun"]
-				var low := Vector3(0.18, 1.06, -0.24) if two_h else Vector3(0.26, 0.98, -0.12)
-				var sway := sin(_stride_phase) * 0.045 * minf(_planar_speed_real() / WALK_SPEED, 1.2) * _move_blend
+				var low := Vector3(0.18, 1.06, -0.24) if two_h else Vector3(0.235, 0.90, -0.06)
+				var sway := sin(_stride_phase) * 0.065 * minf(_planar_speed_real() / WALK_SPEED, 1.2) * _move_blend
 				low += Vector3(0.0, absf(sway) * 0.3, -sway if not two_h else 0.0)
 				hold = hold.lerp(low, _smoothstep(_carry))
 			var ccb := _smoothstep(crouch_blend)

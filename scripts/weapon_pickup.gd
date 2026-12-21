@@ -151,7 +151,7 @@ func _collect(player: Node3D) -> void:
 		player.set("near_swap_pickup", null)
 	if player.has_method("collect_story_weapon"):
 		player.call("collect_story_weapon", weapon_id, dropped_mag, dropped_res)
-	Fx.gel_burst(self, global_position + Vector3(0.0, 0.65, 0.0))
+	Fx.pickup_burst(self, global_position + Vector3(0.0, 0.65, 0.0))
 	queue_free()
 
 

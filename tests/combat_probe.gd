@@ -8,19 +8,18 @@ const _Grenade := preload("res://scripts/grenade.gd")
 const _StyleChecks := preload("res://tests/style_checks.gd")
 const _TexGen := preload("res://scripts/tex_gen.gd")
 const _SaveManager := preload("res://scripts/save_manager.gd")
-const _LevelDressing := preload("res://scripts/level_dressing.gd")
 const _StoryPenthouse := preload("res://scripts/story_penthouse_level.gd")
 const _StoryCutscene := preload("res://scripts/story_cutscene.gd")
 const _WeaponPickup := preload("res://scripts/weapon_pickup.gd")
 
 class _MockMatchProbe extends Node:
-	var new_game_calls: int = 0
+	var story_calls: int = 0
 	var load_game_calls: int = 0
 	var last_load_path: String = ""
 	var load_result: bool = true
 
-	func start_new_game(save_path: String = "") -> void:
-		new_game_calls += 1
+	func start_story_mode(_level_id: String = "") -> void:
+		story_calls += 1
 
 	func load_saved_game(path: String = "") -> bool:
 		load_game_calls += 1
@@ -53,14 +52,13 @@ func _run(player: Node, enemies: Array) -> void:
 	_check_execute(player, enemies)
 	_check_bullet_time(player)
 	_check_shootdodge(player)
-	_check_gels_store_and_timestop(player, enemies)
+	_check_timestop_and_loadout(player, enemies)
 	_check_menu_config_and_customization(player)
 	_check_enemy_flinch()
 	_check_grenadier_and_grenade(player)
 	await _check_crouch_and_cover(player)
 	_check_aim_and_camera(player)
 	_check_save_manager_and_menu()
-	_check_level_dressing()
 	_check_painterly_style()
 	_check_execute_camera_and_bullets(player, enemies)
 	await _check_enemy_cover_actions(player)
@@ -321,7 +319,7 @@ func _check_shootdodge(player: Node) -> void:
 		_fail("stand_up left the body down")
 
 
-func _check_gels_store_and_timestop(player: Node, enemies: Array) -> void:
+func _check_timestop_and_loadout(player: Node, enemies: Array) -> void:
 	# Verify Chrono Leap time-stop freezes enemies & bullets while airborne
 	player.begin_shootdodge(Vector3(1, 0, 0))
 	if not player.is_time_stopped():
@@ -329,29 +327,19 @@ func _check_gels_store_and_timestop(player: Node, enemies: Array) -> void:
 	player.notify_shootdodge_landed()
 	player.stand_up()
 
-	# Verify Bio-Gel collection and Gun Store purchasing
-	player.gels = 0
-	player.collect_gel(2)
-	if player.gels != 2:
-		_fail("collect_gel did not add gels")
-	if player.buy_or_equip_weapon("coilgun") != "insufficient":
-		_fail("bought 7-gel coilgun with only 2 gels")
-	if player.buy_or_equip_weapon("smg") != "bought":
-		_fail("failed to buy 2-gel smg")
-	if player.gels != 0 or player.equipped_weapon != "smg":
-		_fail("buying smg did not deduct gels or equip weapon")
-
-	# Buy and test all remaining guns and verify 3D Gun node & Muzzle marker
-	player.collect_gel(25)
-	for wid in ["shotgun", "magnum", "rifle", "coilgun"]:
-		var res: String = player.buy_or_equip_weapon(wid)
-		if res != "bought":
-			_fail("failed to buy weapon: " + wid)
+	# Guns come from pickups only: two slots, the newest swaps out the one in hand.
+	for wid in ["smg", "shotgun", "magnum", "rifle", "coilgun"]:
+		player.collect_story_weapon(wid)
+		if player.equipped_weapon != wid:
+			_fail("picking up %s did not equip it" % wid)
 		if player.owned_weapons.size() > 2 or not player.owned_weapons.has(wid):
-			_fail("two-slot loadout broken after buying " + wid + ": " + str(player.owned_weapons))
+			_fail("two-slot loadout broken after picking up " + wid + ": " + str(player.owned_weapons))
 		var gun_node: Node = player.get_node_or_null("Body/Gun")
 		if gun_node == null or gun_node.get_node_or_null("Muzzle") == null:
 			_fail("missing 3D Gun or Muzzle for weapon: " + wid)
+	for gone in ["gels", "collect_gel", "buy_or_equip_weapon", "buy_upgrade"]:
+		if gone in player or player.has_method(gone):
+			_fail("bio-gel economy still present on the player: " + gone)
 
 	# Verify Marksman Rifle extends execute range (enemies[1] is at z=-20, beyond base 12m)
 	if not player.owned_weapons.has("rifle"):
@@ -362,36 +350,18 @@ func _check_gels_store_and_timestop(player: Node, enemies: Array) -> void:
 		player.mark_enemy(enemies[1])
 	if not player.mark_executable(enemies[1]):
 		_fail("rifle did not extend execute range to 20m target")
-
-	# Verify Power Upgrade purchase (Quad Neural Link -> MAX_TAGS = 4)
-	if player.buy_upgrade("mark_slot4", 2) != "bought" or player.MAX_TAGS != 4:
-		_fail("mark_slot4 upgrade did not expand MAX_TAGS to 4")
+	player.owned_weapons.assign(["pistol"])
 	player.equip_weapon("pistol")
 
 
 func _check_menu_config_and_customization(player: Node) -> void:
-	if _RunConfig.ENV_ORDER.size() != 5 or not _RunConfig.ENV_ORDER.has("tutorial") or not _RunConfig.ENV_ORDER.has("rooftop"):
-		_fail("expected 5 environments including tutorial and rooftop in RunConfig")
-	var tut_spec: Dictionary = _RunConfig.get_env_spec("tutorial")
-	if not bool(tut_spec.get("is_tutorial", false)):
-		_fail("tutorial spec missing is_tutorial flag")
-	for eid in _RunConfig.ENV_ORDER:
-		var spec: Dictionary = _RunConfig.get_env_spec(eid)
-		if str(spec.get("name", "")).is_empty():
-			_fail("empty environment name for: " + str(eid))
-	var dummy_guard := enemies_root_probe()
-	if dummy_guard != null:
-		dummy_guard.configure_tutorial(true, false, 100.0)
-		if not dummy_guard.tutorial_passive or dummy_guard.move_speed != 0.0:
-			_fail("configure_tutorial did not enable passive guard mode")
-		dummy_guard.free()
-	_RunConfig.randomize_character()
+	for sid in _RunConfig.STORY_ORDER:
+		if str(_RunConfig.get_story_spec(sid).get("name", "")).is_empty():
+			_fail("empty mission name for: " + str(sid))
 	player.rebuild_avatar()
 	var gun_node: Node = player.get_node_or_null("Body/Gun")
 	if gun_node == null or gun_node.get_node_or_null("Muzzle") == null:
-		_fail("customized rebuild_avatar lost Body/Gun or Muzzle")
-	_RunConfig.reset_character()
-	player.rebuild_avatar()
+		_fail("rebuild_avatar lost Body/Gun or Muzzle")
 
 	# Verify Nocturne is the sole playable operative (S-CRO-600 and Harvest Sickle fully removed)
 	if _RunConfig.CHAR_ORDER != ["vampire"]:
@@ -410,7 +380,7 @@ func _check_menu_config_and_customization(player: Node) -> void:
 	if not _StyleChecks._lit_characters(player, null) or not _StyleChecks._curves_dense(_StyleChecks._walk(nocturne_body)):
 		_fail("NOCTURNE failed StyleChecks material/curve density validation")
 
-	# Verify Wave Mode Cinematic Intro -> Press Any -> 3-Tab Main Menu
+	# Verify Cinematic Intro -> Press Any -> Main Menu
 	var prev_char: String = _RunConfig.selected_character
 	_RunConfig.selected_character = "vampire"
 	_RunConfig.intro_completed = false
@@ -418,17 +388,22 @@ func _check_menu_config_and_customization(player: Node) -> void:
 	mm.player = player
 	mm.set_active(true)
 	if mm.menu_stage != "intro":
-		_fail("Wave Mode boot did not initialize in cinematic intro stage")
+		_fail("boot did not initialize in cinematic intro stage")
 	mm.advance_intro(mm.INTRO_DURATION + 0.1)
 	if mm.menu_stage != "press_any":
-		_fail("Wave Mode intro did not advance from intro to press_any prompt")
+		_fail("intro did not advance from intro to press_any prompt")
 	mm.confirm_press_any()
 	if mm.menu_stage != "to_menu" or not _RunConfig.intro_completed:
 		_fail("confirm_press_any did not complete intro and transition to main menu")
 	mm.advance_intro(mm.TRANSITION_DURATION + 0.1)
 	if mm.menu_stage != "main":
 		_fail("MainMenu did not settle into main after transition")
-	for pg in ["deploy", "story", "tutorial", "records", "controls"]:
+	var ids: Array[String] = []
+	for it in mm._root_items():
+		ids.append(str((it as Dictionary).get("id", "")))
+	if ids != ["story", "continue", "controls", "quit"]:
+		_fail("main menu should offer only story / continue / controls / quit: " + str(ids))
+	for pg in ["story", "controls"]:
 		mm._go_page(pg)
 		if mm.page != pg:
 			_fail("MainMenu page %s failed to open" % pg)
@@ -681,58 +656,48 @@ func _check_save_manager_and_menu() -> void:
 	if not bool(story_sum.get("exists", false)) or str(story_sum.get("mode", "")) != "story":
 		_fail("SaveManager.get_save_summary did not summarize Story Mode save JSON")
 
-	# 2) Wave Mode state round-trip
-	var wave_payload: Dictionary = {
-		"mode": "wave",
-		"level_id": "citadel",
+	# 2) Story checkpoint round-trip; an old wave-mode save is ignored
+	var story_payload: Dictionary = {
+		"mode": "story",
+		"level_id": "story_citadel",
 		"character": "vampire",
-		"customization": {
-			"coat_idx": 0,
-			"trim_idx": 2,
-			"skin_idx": 0,
-			"hair_style_idx": 0,
-			"hair_color_idx": 0,
-			"headgear_idx": 1,
-			"outfit_idx": 2,
-		},
 		"player_pos": [-4.0, 0.1, 10.0],
 		"player_yaw": -0.5,
 		"health": 64.0,
 		"score": 1800,
-		"wave": 5,
-		"gels": 9,
-		"owned_weapons": ["pistol", "smg", "rifle"],
+		"owned_weapons": ["pistol", "rifle"],
 		"equipped_weapon": "rifle",
-		"upgrades": {"mark_slot4": true},
 	}
-	if not _SaveManager.save_game(wave_payload, PROBE_SAVE_PATH):
-		_fail("SaveManager.save_game failed for Wave Mode state")
-	var loaded_wave: Dictionary = _SaveManager.load_game(PROBE_SAVE_PATH)
-	if str(loaded_wave.get("mode", "")) != "wave" or str(loaded_wave.get("level_id", "")) != "citadel":
-		_fail("SaveManager Wave round-trip mode/level_id mismatch")
-	if int(loaded_wave.get("wave", 0)) != 5 or int(loaded_wave.get("gels", -1)) != 9 or int(loaded_wave.get("score", -1)) != 1800:
-		_fail("SaveManager Wave round-trip wave/gels/score mismatch")
-	if str(loaded_wave.get("equipped_weapon", "")) != "rifle" or (loaded_wave.get("owned_weapons", []) as Array).size() != 3:
-		_fail("SaveManager Wave round-trip weapons mismatch")
-	var wave_summary: Dictionary = _SaveManager.get_save_summary(PROBE_SAVE_PATH)
-	if not bool(wave_summary.get("exists", false)) or str(wave_summary.get("mode", "")) != "wave":
-		_fail("SaveManager.get_save_summary failed for Wave save")
-	if not str(wave_summary.get("title", "")).contains("WAVE 05") or not str(wave_summary.get("detail", "")).contains("9 GELS"):
-		_fail("SaveManager Wave summary title/detail mismatch")
+	if not _SaveManager.save_game(story_payload, PROBE_SAVE_PATH):
+		_fail("SaveManager.save_game failed for story checkpoint")
+	var loaded_st: Dictionary = _SaveManager.load_game(PROBE_SAVE_PATH)
+	if str(loaded_st.get("mode", "")) != "story" or str(loaded_st.get("level_id", "")) != "story_citadel" or int(loaded_st.get("score", -1)) != 1800:
+		_fail("SaveManager story round-trip mismatch")
+	if loaded_st.has("gels") or loaded_st.has("wave"):
+		_fail("story save still writes gels / wave fields")
+	if str(loaded_st.get("equipped_weapon", "")) != "rifle" or (loaded_st.get("owned_weapons", []) as Array).size() != 2:
+		_fail("SaveManager story round-trip weapons mismatch")
+	var old_file := FileAccess.open(PROBE_SAVE_PATH, FileAccess.WRITE)
+	if old_file != null:
+		old_file.store_string(JSON.stringify({"mode": "wave", "level_id": "dockyard", "wave": 5, "gels": 9}))
+		old_file.close()
+	if bool(_SaveManager.get_save_summary(PROBE_SAVE_PATH).get("exists", true)):
+		_fail("an old wave-mode save should not show as a game to continue")
+	_SaveManager.save_game(story_payload, PROBE_SAVE_PATH)
 
-	# 3) MainMenu NEW GAME (new_game) and LOAD GAME (load_game) callable/clickable options
+	# 3) MainMenu story launch and CONTINUE (load_game) click options
 	_RunConfig.intro_completed = true
 	var mm := _MainMenu.new()
 	var mock_match := _MockMatchProbe.new()
 	mm.match_node = mock_match
-	if not mm.has_method("start_new_game") or not mm.has_method("load_saved_game"):
-		_fail("MainMenu missing start_new_game or load_saved_game methods")
+	if not mm.has_method("start_story_mode") or not mm.has_method("load_saved_game"):
+		_fail("MainMenu missing start_story_mode or load_saved_game methods")
 	mm.refresh_save_summary(PROBE_SAVE_PATH)
-	if not mm.has_saved_game() or not mm.get_load_game_label().contains("WAVE 05"):
+	if not mm.has_saved_game() or not mm.get_load_game_label().contains("MISSION 02"):
 		_fail("MainMenu did not reflect probe save in has_saved_game/get_load_game_label")
-	mm._handle_zone_click({"id": "mm_new_game", "kind": "new_game", "rect": Rect2()})
-	if mock_match.new_game_calls != 1:
-		_fail("MainMenu new_game click zone did not invoke start_new_game")
+	mm._handle_zone_click({"id": "mm_start_story", "kind": "start_story", "rect": Rect2()})
+	if mock_match.story_calls != 1:
+		_fail("MainMenu start_story click zone did not invoke start_story_mode")
 	mm._handle_zone_click({"id": "mm_load_game", "kind": "load_game", "rect": Rect2()})
 	if mock_match.load_game_calls != 1:
 		_fail("MainMenu load_game click zone did not invoke load_saved_game")
@@ -749,43 +714,6 @@ func _check_save_manager_and_menu() -> void:
 	mock_match.free()
 	mm.free()
 	_RunConfig.intro_completed = false
-
-	# 4) Verify 10-wave cap & permanent completion rewards in isolated records file
-	const PROBE_REC_PATH: String = "user://test_probe_records.json"
-	_SaveManager.delete_save(PROBE_REC_PATH)
-	if _RunConfig.MAX_WAVES != 10 or _SaveManager.MAX_WAVES != 10:
-		_fail("MAX_WAVES is not 10 in RunConfig / SaveManager")
-	if _SaveManager.has_any_clear(PROBE_REC_PATH) or _SaveManager.get_starting_gels(PROBE_REC_PATH) != 3:
-		_fail("fresh records should have 0 clears and 3 starting gels")
-	if _RunConfig.is_swatch_unlocked(_RunConfig.COAT_COLORS, _RunConfig.COAT_COLORS.size() - 1, false):
-		_fail("Sovereign Gold coat was unlocked before Wave 10 clear")
-	var r1: Dictionary = _SaveManager.record_completion("rooftop", 4200, PROBE_REC_PATH)
-	if not bool(r1.get("first_ever_clear", false)) or not bool(r1.get("first_theatre_clear", false)) or int(r1.get("starting_gels", 0)) != 6:
-		_fail("first 10-wave completion did not grant expected first-clear rewards (6 gels)")
-	if not _SaveManager.is_theatre_cleared("rooftop", PROBE_REC_PATH) or not _SaveManager.has_any_clear(PROBE_REC_PATH):
-		_fail("SaveManager did not persist rooftop theatre clear")
-	if not _RunConfig.is_swatch_unlocked(_RunConfig.COAT_COLORS, _RunConfig.COAT_COLORS.size() - 1, true) or not _RunConfig.is_swatch_unlocked(_RunConfig.TRIM_COLORS, _RunConfig.TRIM_COLORS.size() - 1, true):
-		_fail("Sovereign Gold / Stasis Gold swatches did not unlock after clear")
-	var r2: Dictionary = _SaveManager.record_completion("dockyard", 5100, PROBE_REC_PATH)
-	if bool(r2.get("first_ever_clear", true)) or not bool(r2.get("first_theatre_clear", false)) or int(r2.get("cleared_count", 0)) != 2 or int(r2.get("starting_gels", 0)) != 7:
-		_fail("second theatre clear did not scale cleared_count=2 and starting_gels=7")
-	_SaveManager.delete_save(PROBE_REC_PATH)
-
-
-func _check_level_dressing() -> void:
-	if not _RunConfig.ENV_ORDER.has("rooftop") or not _RunConfig.ENVIRONMENTS.has("rooftop"):
-		_fail("RunConfig missing rooftop arena")
-	for env_id in ["dockyard", "citadel", "foundry", "rooftop", "tutorial"]:
-		var arena_root := Node3D.new()
-		arena_root.name = "ProbeArena_" + env_id
-		root.add_child(arena_root)
-		_LevelDressing.dress_arena(arena_root, env_id)
-		var dressing := arena_root.get_node_or_null("LevelDressing")
-		if dressing == null or dressing.get_child_count() == 0:
-			_fail("LevelDressing.dress_arena failed to populate LevelDressing for: " + env_id)
-		elif not _StyleChecks._curves_dense(_StyleChecks._walk(dressing)):
-			_fail("LevelDressing curve density failed for: " + env_id)
-		arena_root.free()
 
 
 func _check_painterly_style() -> void:
@@ -1027,52 +955,6 @@ func _check_qol_audio_settings_and_hud(player: Node) -> void:
 	if got_dir[0].distance_to(attacker_pos) > 0.01:
 		_fail("player.hurt did not emit damage_taken with attacker origin")
 
-	# 4) GelPickup force_vacuum flag exists for wave-clear sweeping
-	var gp := GelPickup.new()
-	gp.force_vacuum = true
-	if not gp.force_vacuum:
-		_fail("GelPickup missing force_vacuum flag")
-	gp.free()
-
-	# 5) Between-wave intermission gives breathing room after picking an augment
-	var match_script := load("res://scripts/match.gd") as Script
-	var m := Node3D.new()
-	m.set_script(match_script)
-	m.process_mode = Node.PROCESS_MODE_DISABLED
-	root.add_child(m)
-	# Clear the background main-menu wave spawned by _ready(), then simulate Wave 1 clear -> augment draft.
-	m.call("_clear_dynamic_entities")
-	m.set("in_main_menu", false)
-	m.set("player_down", false)
-	m.set("run_victory", false)
-	m.set("wave", 1)
-	m.set("alive", 0)
-	m.set("awaiting_augment", true)
-	var probe_aug: Array[Dictionary] = [{"id": "boon_patch", "kind": "heal", "name": "FIELD SUTURE", "desc": "Restore 60 Health.", "amount": 60}]
-	m.set("augment_choices", probe_aug)
-	var chose: bool = bool(m.call("choose_augment", 0))
-	if not chose or not bool(m.call("is_intermission")):
-		_fail("choose_augment did not start between-wave intermission")
-	if int(m.get("alive")) != 0:
-		_fail("enemies spawned immediately during intermission instead of waiting")
-	if str(m.get("last_unlock_name")) != "FIELD SUTURE":
-		_fail("intermission did not record last_unlock_name for HUD card")
-	# Timer pauses while Armory/terminal is open
-	player.menu_open = true
-	var t_before: float = float(m.get("intermission_t"))
-	m.call("_process", 1.0)
-	if not is_equal_approx(float(m.get("intermission_t")), t_before):
-		_fail("intermission timer kept ticking while Armory/terminal was open")
-	player.menu_open = false
-	m.call("_process", 0.05)
-	if float(m.get("intermission_t")) >= t_before:
-		_fail("intermission timer did not tick down after closing terminal")
-	# Ready-skip launches the wave immediately
-	if not bool(m.call("skip_intermission")) or bool(m.call("is_intermission")) or int(m.get("alive")) <= 0:
-		_fail("skip_intermission did not launch the next wave")
-	m.call("_clear_dynamic_entities")
-	m.free()
-
 
 func _check_story_mission1_penthouse(player: Node) -> void:
 	# 1) Story Mode config for Mission 01: Penthouse
@@ -1094,7 +976,7 @@ func _check_story_mission1_penthouse(player: Node) -> void:
 	# 3) Mission 01 Penthouse Gala build, anchors, matte roughness & curve density
 	var level_root := Node3D.new()
 	var sdata: Dictionary = _StoryPenthouse.build(level_root)
-	for req_k in ["spawn_pos", "ballroom_entry_pos", "ledger_pos", "ledger_node", "ledger_beacon_mat", "exfil_gate", "goal_pos", "encounters", "pickups", "gel_caches", "bounds"]:
+	for req_k in ["spawn_pos", "ballroom_entry_pos", "ledger_pos", "ledger_node", "ledger_beacon_mat", "exfil_gate", "goal_pos", "encounters", "pickups", "bounds"]:
 		if not sdata.has(req_k):
 			_fail("StoryPenthouseLevel.build missing key: " + req_k)
 	var level_nodes := _StyleChecks._walk(level_root)
@@ -1200,8 +1082,7 @@ func _check_story_mission1_penthouse(player: Node) -> void:
 		_fail("SaveManager Story Mode save/summary failed")
 	_SaveManager.delete_save(STORY_SAVE_PATH)
 
-	# Restore clean Wave Mode defaults for probe teardown
-	_RunConfig.game_mode = "wave"
+	# Restore clean defaults for probe teardown
 	_RunConfig.selected_character = "vampire"
 	player.reset_for_run(Vector3(0.0, 0.1, 14.0))
 
@@ -1244,10 +1125,10 @@ func _check_ammo_and_reload(player: Node) -> void:
 	if player.reloading or player.get_ammo_in_mag("pistol") != p_max or player.get_ammo_reserve("pistol") != p_res_max - p_max:
 		_fail("pistol reload did not draw a full magazine from the finite reserve")
 
-	# 3) Finite reserve weapon (SMG): reload draws exact missing rounds, switch cancels reload, gel refills reserve
-	player.collect_gel(10)
-	if player.buy_or_equip_weapon("smg") != "bought":
-		_fail("failed to buy smg in ammo probe")
+	# 3) Finite reserve weapon (SMG): reload draws exact missing rounds, switch cancels reload
+	player.collect_story_weapon("smg")
+	if player.equipped_weapon != "smg":
+		_fail("failed to pick up smg in ammo probe")
 	var smg_mag: int = player.get_mag_size("smg")
 	var smg_res: int = player.get_reserve_max("smg")
 	player.ammo_mag["smg"] = smg_mag - 7
@@ -1265,7 +1146,7 @@ func _check_ammo_and_reload(player: Node) -> void:
 	if player.get_ammo_in_mag("smg") != smg_mag or player.get_ammo_reserve("smg") != smg_res - 7:
 		_fail("SMG reload did not transfer exact 7 rounds from reserve to mag")
 
-	# 4) Quickdraw speeds up reload by 25%, and Bio-Gel pickup scavenges +1 mag reserve
+	# 4) Quickdraw speeds up reload by 25%, and an ammo drop gives +1 mag reserve
 	player.upgrades["enh_quickdraw"] = true
 	player.ammo_mag["smg"] = smg_mag - 10
 	player.ammo_reserve["smg"] = 10
@@ -1273,9 +1154,6 @@ func _check_ammo_and_reload(player: Node) -> void:
 	if player.reload_dur >= base_rel_dur * 0.80:
 		_fail("enh_quickdraw did not speed up reload duration")
 	player.cancel_reload()
-	player.collect_gel(1)
-	if player.get_ammo_reserve("smg") != 10:
-		_fail("collect_gel should no longer resupply ammo (ammo comes from enemy drops)")
 	player.collect_ammo_drop(1.0)
 	if player.get_ammo_reserve("smg") != 10 + smg_mag:
 		_fail("collect_ammo_drop did not resupply +1 mag reserve ammo for the SMG in hand")
@@ -1284,8 +1162,8 @@ func _check_ammo_and_reload(player: Node) -> void:
 	const AMMO_SAVE_PATH := "user://probe_ammo_save.json"
 	_SaveManager.delete_save(AMMO_SAVE_PATH)
 	_SaveManager.save_game({
-		"mode": "wave",
-		"level_id": "dockyard",
+		"mode": "story",
+		"level_id": "story_penthouse",
 		"ammo_mag": {"pistol": 9, "smg": 17},
 		"ammo_reserve": {"pistol": -1, "smg": 90},
 	}, AMMO_SAVE_PATH)

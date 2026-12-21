@@ -4,8 +4,8 @@ extends Control
 ## Title sequence and front-end menu, drawn over the live 3D arena.
 ##
 ## Flow: cinematic intro -> "press any key" title card -> main menu.
-## The main menu is page based: ROOT (new run, story, continue, tutorial, records,
-## controls, quit) with DEPLOY, STORY, TUTORIAL, RECORDS and CONTROLS pages.
+## The main menu is page based: ROOT (story, continue, controls, quit) with STORY and
+## CONTROLS pages.
 
 const _RunConfig := preload("res://scripts/run_config.gd")
 const _SaveManager := preload("res://scripts/save_manager.gd")
@@ -19,11 +19,18 @@ const TITLE_BOTTOM := "AGENT"
 const TAGLINE := "TIME STOPS.  YOU DON'T."
 ## Moment the intro's time-stop pulse fires (seconds into the intro).
 const FREEZE_AT := 1.55
+## Title / menu theme: fades in while the title or menu is up, out when a mission starts.
+const MUSIC_PATH := "res://assets/music/menu_theme.ogg"
+const MUSIC_DB := -8.0
+## The first 36 s play once as an intro; after that the 16-bar section from here loops.
+const MUSIC_LOOP_FROM := 36.0
+const MUSIC_FADE_IN := 2.5
+const MUSIC_FADE_OUT := 1.2
 
 var player: Node = null
 var match_node: Node = null
 
-var page := "root" # root, deploy, story, tutorial, records, controls
+var page := "root" # root, story, controls
 var menu_stage := "intro" # "intro" -> "press_any" -> "to_menu" -> "main"
 var root_index := 0
 var _stage_t := 0.0
@@ -37,6 +44,8 @@ var _save_summary: Dictionary = {}
 var _load_notice_t: float = 0.0
 var _load_notice_msg: String = ""
 var _story_index := 0
+var _music: AudioStreamPlayer = null
+var _music_gain := 0.0
 
 
 func _ready() -> void:
@@ -44,6 +53,47 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	menu_stage = "main" if _RunConfig.intro_completed else "intro"
 	refresh_save_summary()
+	_build_music()
+
+
+func _build_music() -> void:
+	if not ResourceLoader.exists(MUSIC_PATH):
+		return
+	var stream := load(MUSIC_PATH) as AudioStreamOggVorbis
+	if stream == null:
+		return
+	stream.loop = true
+	stream.loop_offset = MUSIC_LOOP_FROM
+	_music = AudioStreamPlayer.new()
+	_music.name = "MenuMusic"
+	_music.stream = stream
+	_music.volume_db = -80.0
+	_music.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_music)
+
+
+func _exit_tree() -> void:
+	if _music:
+		_music.stop()
+		_music.stream = null
+
+
+## Fades the theme toward full while the menu is shown and to silence when it is hidden.
+func _update_music(dt: float) -> void:
+	if _music == null:
+		return
+	var want := 1.0 if is_visible_in_tree() else 0.0
+	if _music_gain < want:
+		_music_gain = minf(want, _music_gain + dt / MUSIC_FADE_IN)
+	else:
+		_music_gain = maxf(want, _music_gain - dt / MUSIC_FADE_OUT)
+	if _music_gain <= 0.001:
+		if _music.playing:
+			_music.stop()
+		return
+	if not _music.playing:
+		_music.play()
+	_music.volume_db = MUSIC_DB + linear_to_db(_music_gain * _music_gain)
 
 
 func set_active(on: bool) -> void:
@@ -60,7 +110,7 @@ func set_active(on: bool) -> void:
 		_load_notice_t = 0.0
 		refresh_save_summary()
 		if has_saved_game():
-			root_index = 2
+			root_index = 1
 		if player == null and is_inside_tree():
 			player = get_tree().get_first_node_in_group("player")
 		if player:
@@ -143,6 +193,7 @@ func _sync_world_render() -> void:
 
 
 func _process(delta: float) -> void:
+	_update_music(delta / maxf(Engine.time_scale, 0.001))
 	if not visible:
 		return
 	if not get_viewport().disable_3d:
@@ -164,17 +215,14 @@ func _process(delta: float) -> void:
 # ------------------------------------------------------------------------------
 func _root_items() -> Array[Dictionary]:
 	var has_save := has_saved_game()
-	var cont_sub := "No run in progress"
+	var cont_sub := "No mission in progress"
 	if has_save:
 		cont_sub = "%s  ·  %s" % [str(_save_summary.get("title", "")), str(_save_summary.get("detail", ""))]
 	if _load_notice_t > 0.0:
 		cont_sub = _load_notice_msg
 	return [
-		{"id": "new", "label": "NEW RUN", "sub": "Clear all 10 waves in a theatre to earn rewards", "enabled": true},
 		{"id": "story", "label": "STORY MODE", "sub": "Three missions · Penthouse · Ashen Citadel · Meridian Skyline", "enabled": true},
 		{"id": "continue", "label": "CONTINUE", "sub": cont_sub, "enabled": has_save},
-		{"id": "tutorial", "label": "TUTORIAL", "sub": "Six guided drills in the training bay", "enabled": true},
-		{"id": "records", "label": "RECORDS", "sub": "Best waves and scores per theatre", "enabled": true},
 		{"id": "controls", "label": "CONTROLS", "sub": "Keyboard and mouse reference", "enabled": true},
 		{"id": "quit", "label": "QUIT", "sub": "Close the terminal", "enabled": true},
 	]
@@ -182,18 +230,10 @@ func _root_items() -> Array[Dictionary]:
 
 func _activate_root(id: String) -> void:
 	match id:
-		"new":
-			if _RunConfig.selected_env == "tutorial":
-				_select_env("dockyard")
-			_go_page("deploy")
 		"story":
 			_go_page("story")
 		"continue":
 			load_saved_game()
-		"tutorial":
-			_go_page("tutorial")
-		"records":
-			_go_page("records")
 		"controls":
 			_go_page("controls")
 		"quit":
@@ -316,20 +356,6 @@ func _handle_key(k: Key) -> bool:
 			if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
 				start_story_mode(_RunConfig.STORY_ORDER[_story_index])
 				return true
-		"tutorial":
-			if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
-				start_tutorial()
-				return true
-		"deploy":
-			if k == KEY_UP or k == KEY_W or k == KEY_LEFT or k == KEY_A:
-				_cycle_env(-1)
-				return true
-			if k == KEY_DOWN or k == KEY_S or k == KEY_RIGHT or k == KEY_D:
-				_cycle_env(1)
-				return true
-			if k == KEY_ENTER or k == KEY_KP_ENTER or k == KEY_SPACE:
-				start_new_game()
-				return true
 	return false
 
 
@@ -343,72 +369,13 @@ func _step_root(step: int, items: Array[Dictionary]) -> void:
 	queue_redraw()
 
 
-func _cycle_env(step: int) -> void:
-	var combat := _combat_envs()
-	var idx := combat.find(_RunConfig.selected_env)
-	if idx < 0:
-		idx = 0
-	idx = posmod(idx + step, combat.size())
-	_select_env(combat[idx])
-
-
-func _combat_envs() -> Array[String]:
-	var out: Array[String] = []
-	for e in _RunConfig.ENV_ORDER:
-		if not bool(_RunConfig.get_env_spec(e).get("is_tutorial", false)):
-			out.append(e)
-	return out
-
-
-func _select_env(env_id: String) -> void:
-	if _RunConfig.selected_env == env_id and match_node and str(match_node.get("current_env")) == env_id:
-		return
-	_RunConfig.selected_env = env_id
-	if match_node and match_node.has_method("load_environment"):
-		match_node.call("load_environment", env_id)
-	_play_ui_sfx("tag", 1.0, -10.0)
-	queue_redraw()
-
-
-func _cycle_char(step: int) -> void:
-	var idx := _RunConfig.CHAR_ORDER.find(_RunConfig.selected_character)
-	if idx < 0:
-		idx = 0
-	idx = posmod(idx + step, _RunConfig.CHAR_ORDER.size())
-	_select_char(_RunConfig.CHAR_ORDER[idx])
-
-
-func _select_char(char_id: String) -> void:
-	if not _RunConfig.CHARACTERS.has(char_id):
-		return
-	_RunConfig.selected_character = char_id
-	if player and player.has_method("rebuild_avatar"):
-		player.call("rebuild_avatar")
-	_play_ui_sfx("tag", 0.92, -8.5)
-	queue_redraw()
-
-
-func start_new_game() -> void:
-	_RunConfig.game_mode = "wave"
-	_launch_run()
-
-
 func start_story_mode(level_id: String = "story_penthouse") -> void:
-	_RunConfig.game_mode = "story"
 	_RunConfig.selected_story_level = level_id
 	_RunConfig.selected_character = "vampire"
 	if match_node == null and is_inside_tree():
 		match_node = get_tree().get_first_node_in_group("match")
 	if match_node and match_node.has_method("start_story_mode"):
 		match_node.call("start_story_mode", level_id)
-	else:
-		_launch_run()
-
-
-func start_tutorial() -> void:
-	_RunConfig.game_mode = "wave"
-	_select_env("tutorial")
-	_launch_run()
 
 
 func load_saved_game(path: String = "") -> bool:
@@ -427,15 +394,6 @@ func load_saved_game(path: String = "") -> bool:
 	return false
 
 
-func _launch_run() -> void:
-	if match_node == null and is_inside_tree():
-		match_node = get_tree().get_first_node_in_group("match")
-	if match_node and match_node.has_method("start_new_game"):
-		match_node.call("start_new_game")
-	elif match_node and match_node.has_method("start_run"):
-		match_node.call("start_run")
-
-
 func _handle_zone_click(z: Dictionary) -> void:
 	var kind := str(z.get("kind", ""))
 	match kind:
@@ -447,21 +405,11 @@ func _handle_zone_click(z: Dictionary) -> void:
 				_play_ui_sfx("deny", 0.85, -8.0)
 		"back":
 			_back()
-		"env_card":
-			_select_env(str(z.get("env_id", "dockyard")))
-		"char_card":
-			_select_char(str(z.get("char_id", "vampire")))
-		"char_step":
-			_cycle_char(int(z.get("step", 1)))
-		"new_game", "start_run":
-			start_new_game()
 		"start_story":
 			start_story_mode(_RunConfig.STORY_ORDER[_story_index])
 		"pick_story":
 			_story_index = int(z.get("index", 0))
 			queue_redraw()
-		"start_tutorial":
-			start_tutorial()
 		"load_game":
 			load_saved_game()
 		"setting_step":
@@ -494,8 +442,7 @@ func _draw() -> void:
 	_click_zones.clear()
 	var w := size.x
 	var h := size.y
-	var env_spec := _RunConfig.get_env_spec(_RunConfig.selected_env)
-	var accent: Color = env_spec.get("accent", K.CHRONO)
+	var accent: Color = K.CHRONO
 
 	if menu_stage == "intro" or menu_stage == "press_any":
 		_draw_title_card(w, h, accent, 1.0)
@@ -526,14 +473,8 @@ func _draw() -> void:
 	var px := 64.0 + ox + lerpf(-24.0, 0.0, pe)
 	var pa := slide * pe
 	match page:
-		"deploy":
-			_draw_deploy_page(px, w, h, pa)
 		"story":
 			_draw_story_page(px, w, h, pa)
-		"records":
-			_draw_records_page(px, w, h, pa)
-		"tutorial":
-			_draw_tutorial_page(px, w, h, pa)
 		"controls":
 			_draw_controls_page(px, w, h, pa)
 		_:
@@ -606,9 +547,6 @@ func _draw_root_page(px: float, w: float, h: float, a: float) -> void:
 			draw_rect(Rect2(r.position.x, r.position.y, 3.0, r.size.y), K.alpha(K.SIGNAL if enabled else K.FAINT, a))
 		K.text(self, K.mono(), Vector2(px, y + 20.0), "%02d" % (i + 1), 11, K.alpha(K.BRASS if sel else K.FAINT, a))
 		K.text(self, K.display(), Vector2(px + 34.0, y + 22.0), str(it["label"]), 26 if sel else 20, K.alpha(label_col, a))
-		if str(it["id"]) == "tutorial" and not _SaveManager.is_tutorial_done():
-			var tx := px + 34.0 + K.text_w(K.display(), str(it["label"]), 26 if sel else 20) + (30.0 if sel else 12.0)
-			K.text(self, K.tracked(), Vector2(tx, y + (18.0 if sel else 19.0)), "RECOMMENDED", 9, K.alpha(K.CHRONO, a))
 		if sel:
 			K.text(self, K.tracked(), Vector2(px + 35.0, y + 40.0), str(it["sub"]).to_upper(), 10, K.alpha(K.DIM if enabled else K.FAINT, a))
 			if enabled:
@@ -617,14 +555,10 @@ func _draw_root_page(px: float, w: float, h: float, a: float) -> void:
 		_click_zones.append({"id": "root_%s" % it["id"], "kind": "root", "item": it["id"], "index": i, "enabled": enabled, "rect": r})
 		y += row_h + 4.0
 
-	# Personal best strip under the list.
-	var best := _SaveManager.get_best("")
-	var by := y + 20.0
-	K.section(self, Vector2(px, by), 360.0, "", "PERSONAL BEST", K.alpha(K.DIM, a))
-	K.text(self, K.mono(), Vector2(px, by + 26.0), "WAVE %02d/%02d" % [int(best["wave"]), _RunConfig.MAX_WAVES], 16, K.alpha(K.BONE, a))
-	K.text(self, K.mono(), Vector2(px + 144.0, by + 26.0), "SCORE %s" % K.group_digits(int(best["score"])), 16, K.alpha(K.BONE, a))
-
-	K.key_row(self, px + 190.0, h - 28.0, [["↑↓", "SELECT"], ["ENTER", "CONFIRM"], ["L", "CONTINUE"]], K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
+	var hints: Array = [["↑↓", "SELECT"], ["ENTER", "CONFIRM"]]
+	if has_saved_game():
+		hints.append(["L", "CONTINUE"])
+	K.key_row(self, px + 190.0, h - 28.0, hints, K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
 
 
 func _page_header(px: float, a: float, index: String, title: String, sub: String) -> void:
@@ -638,107 +572,8 @@ func _page_header(px: float, a: float, index: String, title: String, sub: String
 	K.text(self, K.tracked(), Vector2(px + 31.0, 126.0), sub, 10, K.alpha(K.DIM, a))
 
 
-func _draw_deploy_page(px: float, w: float, h: float, a: float) -> void:
-	_page_header(px, a, "01", "SELECT THEATRE", "CLEAR ALL %02d WAVES TO EARN PERMANENT REWARDS" % _RunConfig.MAX_WAVES)
-	var col_w := 430.0
-	var y := 156.0
-	var envs := _combat_envs()
-	for i in envs.size():
-		var eid: String = envs[i]
-		var spec := _RunConfig.get_env_spec(eid)
-		var sel := (_RunConfig.selected_env == eid)
-		var acc: Color = spec.get("accent", K.CHRONO)
-		var zid := "mm_env_%s" % eid
-		var hov := _hover_zone == zid
-		var desc_lines := K.wrap_text(str(spec["description"]), K.display(), 12, col_w - 40.0) if sel else PackedStringArray()
-		var shown := mini(desc_lines.size(), 4)
-		var row_h := 58.0 + (float(shown) * 16.0 + 34.0 if sel else 0.0)
-		var r := Rect2(px - 18.0, y, col_w + 18.0, row_h)
-		K.plate(self, r, K.alpha(K.INK_2 if sel else K.INK, (0.88 if sel else (0.70 if hov else 0.50)) * a), K.alpha(acc if sel else K.LINE, a), 10.0, 1.2 if sel else 1.0)
-		if sel:
-			draw_rect(Rect2(r.position.x, r.position.y + 10.0, 3.0, r.size.y - 10.0), K.alpha(acc, a))
-		K.text(self, K.mono(), Vector2(px, y + 26.0), "%02d" % (i + 1), 11, K.alpha(K.BRASS if sel else K.FAINT, a))
-		K.text(self, K.display(), Vector2(px + 30.0, y + 28.0), str(spec["name"]), 20, K.alpha(K.BONE if sel else K.DIM, a))
-		K.text(self, K.tracked(), Vector2(px + 31.0, y + 46.0), str(spec["location"]), 9, K.alpha(acc if sel else K.FAINT, a))
-		var best := _SaveManager.get_best(eid)
-		var cleared := _SaveManager.is_theatre_cleared(eid)
-		var best_txt := "CLEARED ★" if cleared else ("BEST  W%02d/%02d" % [int(best["wave"]), _RunConfig.MAX_WAVES] if int(best["wave"]) > 0 else "UNCHARTED")
-		var badge_col := K.BRASS if (cleared or int(best["wave"]) > 0) else K.FAINT
-		draw_string(K.mono(), Vector2(r.position.x, y + 26.0), best_txt, HORIZONTAL_ALIGNMENT_RIGHT, r.size.x - 14.0, 10, K.alpha(badge_col, a))
-		if sel:
-			var ly := y + 70.0
-			for li in shown:
-				K.text(self, K.display(), Vector2(px + 30.0, ly), desc_lines[li], 12, K.alpha(K.DIM, a))
-				ly += 16.0
-			K.text(self, K.mono(), Vector2(px + 30.0, ly + 10.0), "BEST SCORE  %s" % K.group_digits(int(best["score"])), 10, K.alpha(K.FAINT, a))
-		_click_zones.append({"id": zid, "kind": "env_card", "env_id": eid, "rect": r})
-		y += row_h + 8.0
-
-	# Active completion reward status strip above Begin Run
-	var cleared_list := _SaveManager.get_cleared_theatres()
-	var start_gels := _SaveManager.get_starting_gels()
-	var reward_y := maxf(y + 6.0, h - 186.0)
-	if not cleared_list.is_empty():
-		var perks := "CLEARS %d/%d  ·  START GELS: %d  ·  QUAD MARK ACTIVE" % [cleared_list.size(), envs.size(), start_gels]
-		K.text(self, K.tracked(), Vector2(px - 14.0, reward_y), perks, 9, K.alpha(K.BRASS, a))
-	else:
-		K.text(self, K.tracked(), Vector2(px - 14.0, reward_y), "WAVE 10 REWARD  ·  SOVEREIGN GOLD GEAR + QUAD MARK + BONUS GELS", 9, K.alpha(K.DIM, a))
-
-	# Begin run button.
-	var br := Rect2(px - 18.0, maxf(reward_y + 12.0, h - 150.0), col_w + 18.0, 62.0)
-	var bh := _hover_zone == "mm_new_game"
-	var pulse := 0.5 + 0.5 * sin(_clock_t * 3.2)
-	K.plate(self, br, K.alpha(K.SIGNAL.darkened(0.25 if bh else 0.45), 0.95 * a), K.alpha(K.SIGNAL, a), 12.0, 1.6)
-	K.text(self, K.wide(), Vector2(br.position.x + 28.0, br.position.y + 32.0), "BEGIN RUN", 22, K.alpha(K.BONE, a))
-	K.text(self, K.tracked(), Vector2(br.position.x + 29.0, br.position.y + 50.0), "DEPLOY TO %s" % str(_RunConfig.get_env_spec(_RunConfig.selected_env)["name"]), 9, K.alpha(K.BONE, 0.75 * a))
-	K.keycap(self, Vector2(br.end.x - 70.0, br.position.y + 38.0), "ENTER", 10, K.alpha(K.BONE, a))
-	K.diamond(self, Vector2(br.end.x - 86.0, br.position.y + 31.0), 4.0, K.alpha(K.BONE, (0.4 + 0.6 * pulse) * a))
-	_click_zones.append({"id": "mm_new_game", "kind": "new_game", "rect": br})
-
-
-func _draw_records_page(px: float, w: float, h: float, a: float) -> void:
-	_page_header(px, a, "04", "RECORDS", "CLEAR ALL %02d WAVES IN EACH THEATRE FOR FULL MASTERY" % _RunConfig.MAX_WAVES)
-	var y := 168.0
-	var cw := 430.0
-	K.section(self, Vector2(px, y), cw, "", "THEATRE", K.alpha(K.DIM, a))
-	K.text(self, K.tracked(), Vector2(px + 236.0, y), "WAVE", 10, K.alpha(K.DIM, a))
-	K.text(self, K.tracked(), Vector2(px + 330.0, y), "SCORE", 10, K.alpha(K.DIM, a))
-	y += 24.0
-	var combat_envs := _combat_envs()
-	for eid in combat_envs:
-		var spec := _RunConfig.get_env_spec(eid)
-		var best := _SaveManager.get_best(eid)
-		var cleared := _SaveManager.is_theatre_cleared(eid)
-		var clears_n := _SaveManager.get_theatre_clears(eid)
-		var acc: Color = spec.get("accent", K.CHRONO)
-		draw_rect(Rect2(px - 18.0, y - 2.0, 3.0, 36.0), K.alpha(K.BRASS if cleared else acc, a))
-		K.text(self, K.display(), Vector2(px, y + 16.0), str(spec["name"]), 17, K.alpha(K.BONE, a))
-		var loc_lbl := ("CLEARED ×%d" % clears_n) if cleared else str(spec["location"]).get_slice("//", 0).strip_edges()
-		K.text(self, K.tracked(), Vector2(px, y + 30.0), loc_lbl, 9, K.alpha(K.BRASS if cleared else K.FAINT, a))
-		var w_lbl := "%02d/%02d" % [int(best["wave"]), _RunConfig.MAX_WAVES]
-		K.text(self, K.mono(), Vector2(px + 236.0, y + 18.0), w_lbl, 16, K.alpha(K.BRASS if cleared else (K.BONE if int(best["wave"]) > 0 else K.FAINT), a))
-		K.text(self, K.mono(), Vector2(px + 330.0, y + 18.0), K.group_digits(int(best["score"])), 18, K.alpha(K.BONE if int(best["score"]) > 0 else K.FAINT, a))
-		draw_line(Vector2(px, y + 40.0), Vector2(px + cw, y + 40.0), K.alpha(K.LINE, a), 1.0)
-		y += 52.0
-	var all := _SaveManager.get_best("")
-	var cleared_n := _SaveManager.get_cleared_theatres().size()
-	y += 14.0
-	K.text(self, K.tracked(), Vector2(px, y), "OVERALL BEST", 11, K.alpha(K.BRASS, a))
-	K.text(self, K.mono(), Vector2(px + 236.0, y), "%02d/%02d" % [int(all["wave"]), _RunConfig.MAX_WAVES], 16, K.alpha(K.BONE, a))
-	K.text(self, K.mono(), Vector2(px + 330.0, y), K.group_digits(int(all["score"])), 18, K.alpha(K.BONE, a))
-	y += 34.0
-	var reward_lbl := "THEATRES MASTERED: %d/%d  ·  START GELS: %d  ·  %s" % [
-		cleared_n,
-		combat_envs.size(),
-		_SaveManager.get_starting_gels(),
-		"SOVEREIGN GOLD + QUAD MARK UNLOCKED" if cleared_n > 0 else "CLEAR WAVE 10 TO UNLOCK REWARDS",
-	]
-	K.text(self, K.tracked(), Vector2(px, y), reward_lbl, 9, K.alpha(K.BRASS if cleared_n > 0 else K.DIM, a))
-	K.key_row(self, px + 190.0, h - 28.0, [["ESC", "BACK"]], K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
-
-
 func _draw_controls_page(px: float, w: float, h: float, a: float) -> void:
-	_page_header(px, a, "05", "CONTROLS & SETTINGS", "LIVE SETTINGS ARE SAVED AUTOMATICALLY")
+	_page_header(px, a, "02", "CONTROLS & SETTINGS", "LIVE SETTINGS ARE SAVED AUTOMATICALLY")
 	var rows: Array = K.CONTROL_ROWS
 	var y := 156.0
 	for r in rows:
@@ -777,10 +612,8 @@ func _draw_controls_page(px: float, w: float, h: float, a: float) -> void:
 	K.key_row(self, px + 190.0, h - 28.0, [["ESC", "BACK"]], K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
 
 
-
-
 func _draw_story_page(px: float, _w: float, h: float, a: float) -> void:
-	_page_header(px, a, "02", "STORY MODE", "LINEAR CAMPAIGN  ·  OPERATIVE NOCTURNE")
+	_page_header(px, a, "01", "STORY MODE", "LINEAR CAMPAIGN  ·  OPERATIVE NOCTURNE")
 	var col_w := 430.0
 	var order: Array[String] = _RunConfig.STORY_ORDER
 	_story_index = clampi(_story_index, 0, order.size() - 1)
@@ -817,43 +650,6 @@ func _draw_story_page(px: float, _w: float, h: float, a: float) -> void:
 	K.diamond(self, Vector2(br.end.x - 86.0, br.position.y + 31.0), 4.0, K.alpha(K.BONE, (0.4 + 0.6 * pulse) * a))
 	_click_zones.append({"id": "mm_start_story", "kind": "start_story", "rect": br})
 	K.key_row(self, px + 190.0, h - 28.0, [["↑↓", "MISSION"], ["ENTER", "LAUNCH"], ["ESC", "BACK"]], K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
-
-
-const TUTORIAL_DRILLS := [
-	["MOVEMENT & PRECISION", "Move, sprint and land a clean headshot on the range target."],
-	["TIME LEAP", "SPACE stops time. Wind up, dive, and fire while the world hangs still."],
-	["CQC TAKEDOWN", "Close the distance and press E for a silent melee takedown."],
-	["MARK & EXECUTE", "Aim, MARK up to three targets with ALT, then EXECUTE them with CTRL."],
-	["BIO-GELS & ARMORY", "Collect gels and spend them in the armory on a new gun or upgrade."],
-	["LIVE COMBAT TEST", "Put it all together against three armed guards."],
-]
-
-
-func _draw_tutorial_page(px: float, w: float, h: float, a: float) -> void:
-	_page_header(px, a, "03", "TUTORIAL", "THE TRAINING BAY  ·  NO RECORDS, NO PERMADEATH")
-	var col_w := 430.0
-	var y := 160.0
-	var done := _SaveManager.is_tutorial_done()
-	for i in TUTORIAL_DRILLS.size():
-		var d: Array = TUTORIAL_DRILLS[i]
-		var r := Rect2(px - 18.0, y, col_w + 18.0, 54.0)
-		K.plate(self, r, K.alpha(K.INK, 0.62 * a), K.alpha(K.LINE, a), 8.0, 1.0)
-		K.text(self, K.mono(), Vector2(px, y + 22.0), "%02d" % (i + 1), 11, K.alpha(K.BRASS, a))
-		K.text(self, K.display(), Vector2(px + 30.0, y + 23.0), str(d[0]), 17, K.alpha(K.BONE, a))
-		K.text(self, K.display(), Vector2(px + 30.0, y + 42.0), str(d[1]), 11, K.alpha(K.DIM, a))
-		if done:
-			K.diamond(self, Vector2(r.end.x - 20.0, y + 18.0), 4.0, K.alpha(K.OK, a))
-		y += 60.0
-	var br := Rect2(px - 18.0, maxf(y + 14.0, h - 150.0), col_w + 18.0, 62.0)
-	var bh := _hover_zone == "mm_start_tutorial"
-	var pulse := 0.5 + 0.5 * sin(_clock_t * 3.2)
-	K.plate(self, br, K.alpha(K.CHRONO.darkened(0.45 if bh else 0.62), 0.95 * a), K.alpha(K.CHRONO, a), 12.0, 1.6)
-	K.text(self, K.wide(), Vector2(br.position.x + 28.0, br.position.y + 32.0), "REPLAY TUTORIAL" if done else "START TUTORIAL", 22, K.alpha(K.BONE, a))
-	K.text(self, K.tracked(), Vector2(br.position.x + 29.0, br.position.y + 50.0), "ABOUT FIVE MINUTES  ·  EXIT VIA PAUSE MENU", 9, K.alpha(K.BONE, 0.75 * a))
-	K.keycap(self, Vector2(br.end.x - 70.0, br.position.y + 38.0), "ENTER", 10, K.alpha(K.BONE, a))
-	K.diamond(self, Vector2(br.end.x - 86.0, br.position.y + 31.0), 4.0, K.alpha(K.BONE, (0.4 + 0.6 * pulse) * a))
-	_click_zones.append({"id": "mm_start_tutorial", "kind": "start_tutorial", "rect": br})
-	K.key_row(self, px + 190.0, h - 28.0, [["ENTER", "START"], ["ESC", "BACK"]], K.alpha(K.BONE, a), K.alpha(K.DIM, a), 10)
 
 
 ## How strongly the 3D scene gets the stasis colour grade behind the menu.

@@ -1,13 +1,11 @@
 class_name SaveManager
 extends RefCounted
 
-## Persistent JSON Save/Load manager for Story Mode checkpoints and Wave Mode runs.
+## Persistent JSON save/load for story-mission checkpoints, plus player settings.
 
 const _RunConfig := preload("res://scripts/run_config.gd")
 const DEFAULT_PATH: String = "user://stasis_agent_save.json"
 const LEGACY_SAVE_PATH: String = "user://chrono_protocol_save.json"
-const MAX_WAVES: int = 10
-const CLEAR_SCORE_BONUS: int = 2500
 
 
 static func _resolve_path(path: String) -> String:
@@ -73,8 +71,8 @@ static func save_game(data: Dictionary, path: String = DEFAULT_PATH) -> bool:
 		saved_at = Time.get_datetime_string_from_system(false, true)
 
 	var payload: Dictionary = {
-		"mode": str(data.get("mode", "wave")),
-		"level_id": str(data.get("level_id", "dockyard")),
+		"mode": "story",
+		"level_id": str(data.get("level_id", "story_penthouse")),
 		"character": str(data.get("character", "vampire")),
 		"customization": {
 			"coat_idx": int(custom_dict.get("coat_idx", _RunConfig.coat_idx)),
@@ -89,13 +87,6 @@ static func save_game(data: Dictionary, path: String = DEFAULT_PATH) -> bool:
 		"player_yaw": float(data.get("player_yaw", 0.0)),
 		"health": float(data.get("health", 100.0)),
 		"score": int(data.get("score", 0)),
-		"wave": maxi(1, int(data.get("wave", 1))),
-		"chamber_index": maxi(0, int(data.get("chamber_index", 0))),
-		"target_chamber_index": maxi(0, int(data.get("target_chamber_index", int(data.get("chamber_index", 0))))),
-		"unlocked_chamber_max": maxi(0, int(data.get("unlocked_chamber_max", 0))),
-		"chamber_state": str(data.get("chamber_state", "combat")),
-		"chamber_name": str(data.get("chamber_name", "")),
-		"gels": maxi(0, int(data.get("gels", 3))),
 		"owned_weapons": owned_arr,
 		"equipped_weapon": str(data.get("equipped_weapon", owned_arr[0])),
 		"ammo_mag": mag_dict,
@@ -157,203 +148,33 @@ static func delete_save(path: String = DEFAULT_PATH) -> void:
 
 static func get_save_summary(path: String = DEFAULT_PATH) -> Dictionary:
 	var data: Dictionary = load_game(path)
-	if data.is_empty():
+	# Only story missions can be continued (old wave-mode saves are ignored).
+	if data.is_empty() or str(data.get("mode", "")) != "story":
 		return {
 			"exists": false,
 			"mode": "",
 			"title": "NO SAVED GAME",
-			"subtitle": "Deploy a new mission or wave run",
+			"subtitle": "Start a mission from Story Mode",
 			"detail": "",
 			"saved_at": "",
 		}
-	var mode: String = str(data.get("mode", "wave"))
-	var level_id: String = str(data.get("level_id", "story_penthouse" if mode == "story" else "dockyard"))
-	var char_id: String = "vampire"
-	var char_spec: Dictionary = _RunConfig.get_character_spec(char_id)
+	var level_id: String = str(data.get("level_id", "story_penthouse"))
+	var char_spec: Dictionary = _RunConfig.get_character_spec("vampire")
 	var char_name: String = str(char_spec.get("name", "NOCTURNE"))
 	var hp_pct: int = int(round(clampf(float(data.get("health", 100.0)), 0.0, 100.0)))
 	var score_val: int = int(data.get("score", 0))
-	var saved_at: String = str(data.get("saved_at", ""))
-
-	if mode == "story":
-		var sspec: Dictionary = _RunConfig.get_story_spec(level_id)
-		var complete: bool = bool(data.get("story_complete", false))
-		var ledger_stolen: bool = bool(data.get("story_ledger_stolen", false))
-		var phase_txt: String = "EXFIL TO HELIPAD" if ledger_stolen else "STEAL LEDGER"
-		return {
-			"exists": true,
-			"mode": "story",
-			"title": str(sspec.get("name", "MISSION 01 // PENTHOUSE")),
-			"subtitle": "MISSION 01 COMPLETE" if complete else ("STORY // %s" % char_name),
-			"detail": "HP %d%% | %s | SCORE %d" % [hp_pct, phase_txt, score_val],
-			"saved_at": saved_at,
-		}
-
-	var espec: Dictionary = _RunConfig.get_env_spec(level_id)
-	var wave_num: int = maxi(1, int(data.get("wave", 1)))
-	var gels_num: int = maxi(0, int(data.get("gels", 0)))
-	var ch_idx: int = maxi(0, int(data.get("chamber_index", 0)))
-	var ch_name: String = str(data.get("chamber_name", ""))
-	var sub_txt: String = ("CH %02d %s // %s" % [ch_idx + 1, ch_name, char_name]) if not ch_name.is_empty() else ("WAVE MODE // %s" % char_name)
+	var sspec: Dictionary = _RunConfig.get_story_spec(level_id)
+	var complete: bool = bool(data.get("story_complete", false))
+	var ledger_stolen: bool = bool(data.get("story_ledger_stolen", false))
+	var phase_txt: String = "EXFIL TO HELIPAD" if ledger_stolen else "STEAL LEDGER"
 	return {
 		"exists": true,
-		"mode": "wave",
-		"title": "%s — WAVE %02d/%02d" % [str(espec.get("name", "BLACKWATER DOCKYARD")), mini(wave_num, MAX_WAVES), MAX_WAVES],
-		"subtitle": sub_txt,
-		"detail": "HP %d%% | %d GELS | SCORE %d" % [hp_pct, gels_num, score_val],
-		"saved_at": saved_at,
+		"mode": "story",
+		"title": str(sspec.get("name", "MISSION 01 // PENTHOUSE")),
+		"subtitle": "MISSION COMPLETE" if complete else ("STORY // %s" % char_name),
+		"detail": "HP %d%% | %s | SCORE %d" % [hp_pct, phase_txt, score_val],
+		"saved_at": str(data.get("saved_at", "")),
 	}
-
-
-# ------------------------------------------------------------------------------
-# Personal records (best wave / best score per environment and overall)
-# ------------------------------------------------------------------------------
-const RECORDS_PATH: String = "user://stasis_agent_records.json"
-const LEGACY_RECORDS_PATH: String = "user://chrono_protocol_records.json"
-
-
-static func get_records(path: String = RECORDS_PATH) -> Dictionary:
-	var read_p := _read_path_with_fallback(path, RECORDS_PATH, LEGACY_RECORDS_PATH)
-	if not FileAccess.file_exists(read_p):
-		return {}
-	var f := FileAccess.open(read_p, FileAccess.READ)
-	if f == null:
-		return {}
-	var parsed: Variant = JSON.parse_string(f.get_as_text())
-	f.close()
-	return parsed as Dictionary if parsed is Dictionary else {}
-
-
-## Returns {"wave": int, "score": int} for one environment ("" = best overall).
-static func get_best(env_id: String = "", path: String = RECORDS_PATH) -> Dictionary:
-	var recs := get_records(path)
-	if env_id.is_empty():
-		var bw := 0
-		var bs := 0
-		for k in recs.keys():
-			var r: Variant = recs[k]
-			if r is Dictionary:
-				bw = maxi(bw, int((r as Dictionary).get("wave", 0)))
-				bs = maxi(bs, int((r as Dictionary).get("score", 0)))
-		return {"wave": bw, "score": bs}
-	var one: Variant = recs.get(env_id, {})
-	if one is Dictionary:
-		return {"wave": int((one as Dictionary).get("wave", 0)), "score": int((one as Dictionary).get("score", 0))}
-	return {"wave": 0, "score": 0}
-
-
-## Records a run result; returns true if either value is a new best.
-static func record_run(env_id: String, wave: int, score: int, path: String = RECORDS_PATH) -> bool:
-	if env_id.is_empty() or env_id == "tutorial":
-		return false
-	var recs := get_records(path)
-	var prev_raw: Variant = recs.get(env_id, {})
-	var prev_dict: Dictionary = prev_raw as Dictionary if prev_raw is Dictionary else {}
-	var prev := get_best(env_id, path)
-	var capped_w := mini(wave, MAX_WAVES)
-	var improved := capped_w > int(prev["wave"]) or score > int(prev["score"])
-	if not improved:
-		return false
-	prev_dict["wave"] = maxi(capped_w, int(prev["wave"]))
-	prev_dict["score"] = maxi(score, int(prev["score"]))
-	recs[env_id] = prev_dict
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		return false
-	f.store_string(JSON.stringify(recs))
-	f.close()
-	return true
-
-
-## Records a full 10-wave theatre clear and returns the reward breakdown.
-static func record_completion(env_id: String, score: int, path: String = RECORDS_PATH) -> Dictionary:
-	if env_id.is_empty() or env_id == "tutorial":
-		return {}
-	var recs := get_records(path)
-	var was_first_ever := get_cleared_theatres(path).is_empty()
-	var prev_raw: Variant = recs.get(env_id, {})
-	var prev_dict: Dictionary = (prev_raw as Dictionary).duplicate(true) if prev_raw is Dictionary else {}
-	var was_first_theatre := not bool(prev_dict.get("cleared", false))
-	var prev_score := int(prev_dict.get("score", 0))
-	var prev_clears := int(prev_dict.get("clears", 0))
-	prev_dict["wave"] = MAX_WAVES
-	prev_dict["score"] = maxi(score, prev_score)
-	prev_dict["cleared"] = true
-	prev_dict["clears"] = prev_clears + 1
-	recs[env_id] = prev_dict
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f != null:
-		f.store_string(JSON.stringify(recs))
-		f.close()
-	var cleared_now := get_cleared_theatres(path)
-	var total_theatres := 0
-	for eid in _RunConfig.ENV_ORDER:
-		if not bool(_RunConfig.get_env_spec(eid).get("is_tutorial", false)):
-			total_theatres += 1
-	return {
-		"first_ever_clear": was_first_ever,
-		"first_theatre_clear": was_first_theatre,
-		"new_record": score > prev_score or was_first_theatre,
-		"clears_in_theatre": prev_clears + 1,
-		"cleared_count": cleared_now.size(),
-		"total_theatres": total_theatres,
-		"all_cleared": total_theatres > 0 and cleared_now.size() >= total_theatres,
-		"starting_gels": get_starting_gels(path),
-		"quad_mark_unlocked": has_any_clear(path),
-		"gold_gear_unlocked": has_any_clear(path),
-		"score_bonus": CLEAR_SCORE_BONUS,
-	}
-
-
-static func is_theatre_cleared(env_id: String, path: String = RECORDS_PATH) -> bool:
-	var one: Variant = get_records(path).get(env_id, {})
-	return one is Dictionary and bool((one as Dictionary).get("cleared", false))
-
-
-static func get_theatre_clears(env_id: String, path: String = RECORDS_PATH) -> int:
-	var one: Variant = get_records(path).get(env_id, {})
-	if one is Dictionary:
-		return int((one as Dictionary).get("clears", 1 if bool((one as Dictionary).get("cleared", false)) else 0))
-	return 0
-
-
-static func get_cleared_theatres(path: String = RECORDS_PATH) -> Array[String]:
-	var recs := get_records(path)
-	var out: Array[String] = []
-	for eid in _RunConfig.ENV_ORDER:
-		if bool(_RunConfig.get_env_spec(eid).get("is_tutorial", false)):
-			continue
-		var one: Variant = recs.get(eid, {})
-		if one is Dictionary and bool((one as Dictionary).get("cleared", false)):
-			out.append(eid)
-	return out
-
-
-static func has_any_clear(path: String = RECORDS_PATH) -> bool:
-	return not get_cleared_theatres(path).is_empty()
-
-
-## Base 3 Bio-Gels + 2 Stasis Agent bonus on first clear + 1 per unique theatre cleared.
-static func get_starting_gels(path: String = RECORDS_PATH) -> int:
-	var cleared := get_cleared_theatres(path).size()
-	if cleared <= 0:
-		return 3
-	return 5 + cleared
-
-
-static func is_tutorial_done(path: String = RECORDS_PATH) -> bool:
-	var t: Variant = get_records(path).get("_tutorial", {})
-	return t is Dictionary and bool((t as Dictionary).get("done", false))
-
-
-static func mark_tutorial_done(path: String = RECORDS_PATH) -> void:
-	var recs := get_records(path)
-	recs["_tutorial"] = {"done": true}
-	var f := FileAccess.open(path, FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_string(JSON.stringify(recs))
-	f.close()
 
 
 # ------------------------------------------------------------------------------

@@ -351,7 +351,7 @@ static func time_stop_wave(host: Node, at: Vector3, color: Color = Color(0.32, 0
 		mtw.tween_callback(mote.queue_free)
 
 
-static func gel_burst(host: Node, at: Vector3) -> void:
+static func pickup_burst(host: Node, at: Vector3) -> void:
 	var world := _world(host)
 	if world == null:
 		return

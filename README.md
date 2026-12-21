@@ -1,37 +1,25 @@
 # Stasis Agent
 
-A third-person stealth-action shooter about bending time. You play Nocturne, an agent who can stop time mid-dive, mark targets and drop them all in one motion, or slip past and silently drop guards before anyone knows he is there. There are two ways to play: a roguelite wave survival mode and a short story campaign.
+A third-person stealth-action shooter about bending time. You play Nocturne, an agent who can stop time mid-dive, mark targets and drop them all in one motion, or slip past and silently drop guards before anyone knows he is there. The game is a story campaign of three missions.
 
 Made in [Godot 4.8](https://godotengine.org/).
 
-## Modes
+## Missions
 
-**New Run (wave survival).** Pick one of four theatres and survive 10 waves. Spend bio-gel between waves on weapon upgrades and abilities in the Armory. If you die, the run is over. Clearing all 10 waves unlocks permanent rewards.
-
-| Theatre | Setting |
-| --- | --- |
-| Blackwater Dockyard | A freight warehouse at midnight |
-| Ashen Citadel Courtyard | A cloister courtyard at sunset |
-| Ironworks Crucible | A molten blast-furnace foundry |
-| Meridian Skyline | A high-rise helipad and penthouse deck |
-
-**Story Mode.** Three linear missions:
-
-1. **Mission 01: Penthouse.** Infiltrate a gala at the top of a skyscraper and climb it floor by floor: the ballroom, a grand staircase to the gallery, a stairwell to the conservatory (with guarded mezzanine walkways above), and a last stair to the Host's Study. Steal the ledger and get out across the skybridge to the helipad.
+1. **Mission 01: Penthouse.** Start in a back alley at the foot of the tower, slip past the guards in the loading yard, and ride a freight lift up the outside of the building to the sky dock. From there, infiltrate the gala and climb the tower floor by floor: the ballroom, a grand staircase to the gallery, a stairwell to the conservatory (with guarded mezzanine walkways above), and a last stair to the Host's Study. Steal the ledger and get out across the skybridge to the helipad.
 2. **Mission 02: Ashen Citadel.** Sneak into a fortress-monastery at dusk. Stay unseen, or the bells ring and the gates drop.
 3. **Mission 03: Meridian Skyline.** Cross eleven rooftops at dawn to reach a helipad. Time leap the gaps or use the boards, ladders and fire escapes.
-
-**Tutorial.** Six guided drills in the Aether Training Bay: movement and precision, Time Leap, takedowns, Mark & Execute, bio-gels and the gun store, and a final live combat test.
 
 ## Gameplay
 
 - **Stealth.** In the story missions, guards start out unaware. They spot you by sight and hear your footsteps when you walk or sprint near them (sprinting is louder). Crouching makes you silent and harder to see. A guard who hears something turns to look, and if he sees you he raises the alarm. A small tag above your weapon shows when your footsteps can be heard.
+- **Ammo.** Ammo is limited. Downed guards drop ammo boxes; walk over one to refill the gun in your hand.
 - **Suppressed pistol.** Every level starts you with the 92FS-SD suppressed pistol. Guards never hear its shots, and a guard killed with it drops silently. A guard you wound but don't kill will still raise the alarm, so aim for the head.
 - **Time Leap.** Stop time and dive, firing while you fly.
 - **Mark & Execute.** Tag enemies, then take them all out at once.
 - **Dead-Eye Focus.** Hold to slow time and line up shots.
 - **Kinetic Takedown.** Get close and press E to drop an enemy in one strike.
-- **Phantom Stride.** A fast tactical sprint, upgradable in the Armory.
+- **Phantom Stride.** A fast tactical sprint.
 - **Weapons.** You carry two guns. You start with the suppressed pistol and can find these along the way:
 
   | Gun | Type |
@@ -67,11 +55,10 @@ Made in [Godot 4.8](https://godotengine.org/).
 | Q | Take / leave cover |
 | C | Crouch (silent movement) |
 | 1–2 / mouse wheel | Switch gun slot |
-| Tab / B | Armory and powers |
 | Esc | Pause menu |
 | F5 | Quick save |
 
-Press **Esc** in a mission to pause. The pause menu lets you resume, save, open the armory, view the controls and change settings, quit to the main menu, or quit the game. Mouse sensitivity, volume, field of view and invert-Y can be changed there or from **Controls** in the main menu.
+Press **Esc** in a mission to pause. The pause menu lets you resume, save, view the controls and change settings, quit to the main menu, or quit the game. Mouse sensitivity, volume, field of view and invert-Y can be changed there or from **Controls** in the main menu.
 
 ## Running the game
 

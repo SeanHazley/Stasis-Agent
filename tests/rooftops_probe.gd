@@ -152,9 +152,6 @@ func _run() -> void:
 		var pp2 := ((pk as Dictionary)["pos"] as Vector3) + Vector3(0.0, 0.1, 0.0)
 		if not _on_roof(pp2):
 			bad.append("pickup %s" % str(pp2))
-	for gc in (data["gel_caches"] as Array):
-		if not _on_roof((gc as Vector3) + Vector3(0.0, 0.05, 0.0)):
-			bad.append("gel %s" % str(gc))
 	if not _on_roof(data["spawn_pos"] as Vector3):
 		bad.append("spawn")
 	if not _on_roof((data["goal_pos"] as Vector3)):

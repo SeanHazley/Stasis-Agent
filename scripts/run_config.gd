@@ -1,10 +1,7 @@
 class_name RunConfig
 extends RefCounted
 
-## Persistent run & character customization state across scene reloads (no autoload needed).
-
-const ENV_ORDER: Array[String] = ["tutorial", "dockyard", "citadel", "foundry", "rooftop"]
-const MAX_WAVES: int = 10
+## Story-mission selection and Nocturne's look, kept across scene reloads (no autoload needed).
 
 const CHAR_ORDER: Array[String] = ["vampire"]
 
@@ -45,50 +42,6 @@ const CHARACTERS: Dictionary = {
 		"tagline": "Pale trenchcoat gunfighter built for precision headshots and slow-mo dives.",
 		"description": "Our classic pale midnight-trenchcoat operative. Tailored storm collar, swept raven hair, and ice-cold precision under bullet time.",
 		"accent": Color(0.84, 0.24, 0.26),
-	},
-}
-
-const ENVIRONMENTS: Dictionary = {
-	"tutorial": {
-		"id": "tutorial",
-		"name": "AETHER TRAINING BAY",
-		"location": "TUTORIAL // INTERACTIVE COMBAT PROVING GROUND",
-		"tagline": "Guided drills: movement, Time Leap, Mark & Execute, and Gun Store.",
-		"description": "Step-by-step live training bay. Practice movement, headshots, 3-beat Time Leap slow-mo dives, CQC takedowns, Mark & Execute volleys, Bio-Gels, and the Gun Store.",
-		"accent": Color(0.32, 0.96, 0.72),
-		"is_tutorial": true,
-	},
-	"dockyard": {
-		"id": "dockyard",
-		"name": "BLACKWATER DOCKYARD",
-		"location": "SECTOR 09 // MIDNIGHT FREIGHT WAREHOUSE",
-		"tagline": "Rain-slick concrete, ISO cargo bays, and moonlit clerestory shadows.",
-		"description": "Infiltrate the Midnight Freight Warehouse beneath towering steel trusses and sodium-vapor lamps. Use shipping containers, strapped pallet crates, and concrete Jersey barriers to flank syndicate patrols.",
-		"accent": Color(0.42, 0.88, 0.96),
-	},
-	"citadel": {
-		"id": "citadel",
-		"name": "ASHEN CITADEL COURTYARD",
-		"location": "GRAND CLOISTER // AMBER SUNSET COURTYARD",
-		"tagline": "Carved sandstone arches, golden sunset haze, and blazing bronze braziers.",
-		"description": "Battle across an ancient stone cloister bathed in low golden-amber twilight. Weave between carved planter walls, toppled fluted columns, and the central obelisk fountain as embers drift through the courtyard.",
-		"accent": Color(0.96, 0.72, 0.34),
-	},
-	"foundry": {
-		"id": "foundry",
-		"name": "IRONWORKS CRUCIBLE",
-		"location": "SUB-LEVEL 04 // MOLTEN BLAST-FURNACE FOUNDRY",
-		"tagline": "Glowing slag trenches, towering furnace silos, and overhead gantry steel.",
-		"description": "Fight inside a blazing subterranean blast foundry lit by molten crucibles and cool floodlights. Take cover behind heavy steel girder stacks, slag vats, and riveted blast shields while furnace cinders rise.",
-		"accent": Color(0.98, 0.45, 0.24),
-	},
-	"rooftop": {
-		"id": "rooftop",
-		"name": "MERIDIAN SKYLINE",
-		"location": "SECTOR 44 // HIGH-RISE HELIPAD & PENTHOUSE DECK",
-		"tagline": "Rain-swept helipad, humming HVAC chillers, water tower, and glowing city spires.",
-		"description": "Hold an exposed skyscraper helipad forty stories above a storm-lit metropolis. Weave between skylight frames, HVAC chiller banks, and a rooftop access penthouse while aviation beacons blink across the skyline.",
-		"accent": Color(0.54, 0.78, 1.0),
 	},
 }
 
@@ -149,9 +102,7 @@ const OUTFIT_STYLES: Array[Dictionary] = [
 	{"id": "enforcer", "name": "Armored Enforcer"},
 ]
 
-static var game_mode: String = "wave"
 static var selected_story_level: String = "story_penthouse"
-static var selected_env: String = "dockyard"
 static var selected_character: String = "vampire"
 static var skip_menu_on_reload: bool = false
 static var intro_completed: bool = false
@@ -170,14 +121,6 @@ static func get_story_spec(id: String = "") -> Dictionary:
 	if STORY_LEVELS.has(sid):
 		return STORY_LEVELS[sid]
 	return STORY_LEVELS["story_penthouse"]
-
-
-static func get_env_spec(env_id: String) -> Dictionary:
-	if ENVIRONMENTS.has(env_id):
-		return ENVIRONMENTS[env_id]
-	if STORY_LEVELS.has(env_id):
-		return STORY_LEVELS[env_id]
-	return ENVIRONMENTS["dockyard"]
 
 
 static func get_character_spec(char_id: String = "") -> Dictionary:
@@ -222,35 +165,6 @@ static func get_customization() -> Dictionary:
 		"outfit_style": str(OUTFIT_STYLES[o_i]["id"]),
 		"outfit_name": str(OUTFIT_STYLES[o_i]["name"]),
 	}
-
-
-static func is_swatch_unlocked(swatches: Array[Dictionary], idx: int, has_clear: bool) -> bool:
-	var i := posmod(idx, swatches.size())
-	if bool(swatches[i].get("requires_clear", false)):
-		return has_clear
-	return true
-
-
-static func randomize_character(has_clear: bool = false) -> void:
-	var coat_n := COAT_COLORS.size() if has_clear else COAT_COLORS.size() - 1
-	var trim_n := TRIM_COLORS.size() if has_clear else TRIM_COLORS.size() - 1
-	coat_idx = randi() % maxi(coat_n, 1)
-	trim_idx = randi() % maxi(trim_n, 1)
-	skin_idx = randi() % SKIN_TONES.size()
-	hair_style_idx = randi() % HAIR_STYLES.size()
-	hair_color_idx = randi() % HAIR_COLORS.size()
-	headgear_idx = randi() % HEADGEAR_STYLES.size()
-	outfit_idx = randi() % OUTFIT_STYLES.size()
-
-
-static func reset_character() -> void:
-	coat_idx = 0
-	trim_idx = 0
-	skin_idx = 1
-	hair_style_idx = 0
-	hair_color_idx = 0
-	headgear_idx = 1
-	outfit_idx = 0
 
 
 static func export_customization_indices() -> Dictionary:

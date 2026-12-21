@@ -33,10 +33,12 @@ const MISSION3_DIALOGUE: Array[Dictionary] = [
 	{
 		"speaker": "sand",
 		"line": "They've locked down the streets. Your ride is on the Meridian tower helipad — go over the top.",
+		"voice": "m3_01",
 	},
 	{
 		"speaker": "nocturne",
 		"line": "Rooftops it is. Mind the gaps.",
+		"voice": "m3_02",
 	},
 ]
 
@@ -45,14 +47,17 @@ const MISSION2_DIALOGUE: Array[Dictionary] = [
 	{
 		"speaker": "sand",
 		"line": "The ledger's encrypted. The cipher is in the archive vault under the Ashen Citadel — a monastery the Syndicate uses as a bank.",
+		"voice": "m2_01",
 	},
 	{
 		"speaker": "nocturne",
 		"line": "Monks with rifles. Lovely.",
+		"voice": "m2_02",
 	},
 	{
 		"speaker": "sand",
 		"line": "If they see you, they ring the bells and the whole citadel locks down. Stay in the shadows and you walk out with it.",
+		"voice": "m2_03",
 	},
 ]
 
@@ -60,31 +65,45 @@ const MISSION2_DIALOGUE: Array[Dictionary] = [
 const MISSION1_DIALOGUE: Array[Dictionary] = [
 	{
 		"speaker": "sand",
-		"line": "You're on the terrace, Nocturne. Seventy floors above the Upper Spires, and the Sovereign Gala is already underway.",
+		"line": "You're in the back alley behind the tower, Nocturne. The Sovereign Gala is at the very top, and it's already underway.",
+		"voice": "m1_01",
 	},
 	{
 		"speaker": "nocturne",
-		"line": "Heavy Syndicate security at the ballroom doors. Doesn't look like a charity fundraiser.",
+		"line": "Syndicate guards in the loading yard. Doesn't look like a charity fundraiser.",
+		"voice": "m1_02",
 	},
 	{
 		"speaker": "sand",
-		"line": "It isn't. The Host keeps the Syndicate's black-budget Vault Ledger in his private study at the north end of the penthouse.",
+		"line": "It isn't. There's a freight lift on the tower's south face that runs straight up to the sky dock. Get to it quietly.",
+		"voice": "m1_03",
+	},
+	{
+		"speaker": "sand",
+		"line": "The Host keeps the Syndicate's black-budget Vault Ledger in his private study at the north end of the penthouse.",
+		"voice": "m1_04",
 	},
 	{
 		"speaker": "nocturne",
-		"line": "In through the ballroom, across the velvet gallery, claim the ledger. And extraction?",
+		"line": "Up the lift, through the ballroom, across the velvet gallery, claim the ledger. And extraction?",
+		"voice": "m1_05",
 	},
 	{
 		"speaker": "sand",
 		"line": "The moment you lift that ledger, the penthouse lockdown trips. Our VTOL will hold on the Skybridge Helipad — cut through whoever gets in your way.",
+		"voice": "m1_06",
 	},
 	{
 		"speaker": "nocturne",
 		"line": "Stasis link is green. Consider the ledger already ours, Director.",
+		"voice": "m1_07",
 	},
 ]
 
 const CHARS_PER_SEC := 54.0
+## Voiced lines: res://assets/voice/<voice>.ogg, played as each line opens.
+const VOICE_DIR := "res://assets/voice/"
+const VOICE_DB := -1.0
 
 var active: bool = false
 var _lines: Array[Dictionary] = []
@@ -101,6 +120,7 @@ var _hover_zone: String = ""
 var _last_blip_char: int = 0
 var _last_usec: int = 0
 var _start_frame: int = -1
+var _vo: AudioStreamPlayer = null
 
 
 func _ready() -> void:
@@ -108,6 +128,38 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_load_portraits()
+	_vo = AudioStreamPlayer.new()
+	_vo.name = "VoiceOver"
+	_vo.volume_db = VOICE_DB
+	_vo.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_vo)
+
+
+func _exit_tree() -> void:
+	if _vo:
+		_vo.stop()
+		_vo.stream = null
+
+
+## Plays the current line's recorded voice, if it has one.
+func _play_voice() -> void:
+	if _vo == null:
+		return
+	_vo.stop()
+	if _line_idx < 0 or _line_idx >= _lines.size():
+		return
+	var clip := str(_lines[_line_idx].get("voice", ""))
+	if clip.is_empty():
+		return
+	var path := VOICE_DIR + clip + ".ogg"
+	if not ResourceLoader.exists(path):
+		return
+	_vo.stream = load(path) as AudioStream
+	_vo.play()
+
+
+func _current_line_voiced() -> bool:
+	return _vo != null and _vo.playing
 
 
 func _load_portraits() -> void:
@@ -153,6 +205,7 @@ func start(lines: Array = MISSION1_DIALOGUE, mission_title: String = "MISSION 01
 	_last_usec = Time.get_ticks_usec()
 	_start_frame = Engine.get_process_frames()
 	_play_sfx("tag", 0.96, -10.0)
+	_play_voice()
 	queue_redraw()
 
 
@@ -198,6 +251,7 @@ func advance() -> void:
 		_reveal_chars = 0.0
 		_last_blip_char = 0
 		_play_sfx("tag", 1.08 if get_current_speaker() == "nocturne" else 0.88, -11.0)
+		_play_voice()
 		queue_redraw()
 	else:
 		finish(false)
@@ -216,6 +270,8 @@ func finish(skipped: bool) -> void:
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hover_zone = ""
+	if _vo:
+		_vo.stop()
 	_play_sfx("tag", 1.32 if not skipped else 0.82, -9.0)
 	queue_redraw()
 	cutscene_finished.emit(skipped)
@@ -249,7 +305,7 @@ func _process(_delta: float) -> void:
 		if int(_reveal_chars) < full_text.length():
 			_reveal_chars = minf(float(full_text.length()), _reveal_chars + CHARS_PER_SEC * dt)
 			var cur_i := int(_reveal_chars)
-			if cur_i - _last_blip_char >= 6:
+			if cur_i - _last_blip_char >= 6 and not _current_line_voiced():
 				_last_blip_char = cur_i
 				_play_sfx("tag", 1.52 if spk == "nocturne" else 1.18, -24.0)
 	queue_redraw()

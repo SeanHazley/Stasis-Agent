@@ -31,7 +31,6 @@ static func spawn(host: Node, at: Vector3, mag_count: float = 1.0) -> Node3D:
 
 func _ready() -> void:
 	add_to_group("ammo_pickup")
-	add_to_group("gel_pickup") # cleared with the other drops between runs
 	_phase = randf() * TAU
 	_build_mesh()
 
@@ -55,7 +54,7 @@ func _process(delta: float) -> void:
 	if dist < 1.5:
 		_collected = true
 		player.call("collect_ammo_drop", mags)
-		Fx.gel_burst(self, global_position + Vector3(0.0, 0.4, 0.0))
+		Fx.pickup_burst(self, global_position + Vector3(0.0, 0.4, 0.0))
 		queue_free()
 	elif dist < 3.6 and dist > 0.01:
 		global_position += to_player.normalized() * lerpf(10.0, 3.0, dist / 3.6) * real_dt

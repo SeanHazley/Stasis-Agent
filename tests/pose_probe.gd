@@ -21,7 +21,7 @@ func _initialize() -> void:
 		_cover_h = float(args[1])
 	DirAccess.make_dir_recursive_absolute(_out)
 	RunCfg.intro_completed = true
-	RunCfg.selected_env = "dockyard"
+	RunCfg.selected_story_level = "story_penthouse"
 	_main = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(_main)
 	current_scene = _main
@@ -103,7 +103,11 @@ func _views(p: Node3D, tag: String, look_h: float = 1.1) -> void:
 
 func _run() -> void:
 	await _wait(30)
-	_main.call("start_run")
+	_main.call("start_story_mode", "story_penthouse")
+	_main.call("end_story_cutscene", true)
+	var _hud_root := _main.get_node_or_null("HUD/Root")
+	if _hud_root and _hud_root.has_method("stop_story_cutscene"):
+		_hud_root.call("stop_story_cutscene")
 	await _wait(30)
 	(_main.get_node("HUD/Root") as CanvasItem).visible = false
 	for e in get_nodes_in_group("enemy"):

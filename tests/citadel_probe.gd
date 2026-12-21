@@ -133,9 +133,6 @@ func _run() -> void:
 	for pk in (data["pickups"] as Array):
 		if _blocked((pk as Dictionary)["pos"] as Vector3):
 			bad.append("pickup %s" % str((pk as Dictionary)["pos"]))
-	for gc in (data["gel_caches"] as Array):
-		if _blocked(gc as Vector3):
-			bad.append("gel %s" % str(gc))
 	if _blocked(data["spawn_pos"] as Vector3):
 		bad.append("spawn")
 	for b in bad:

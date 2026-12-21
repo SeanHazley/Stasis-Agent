@@ -16,6 +16,8 @@ var _out := ""
 
 func _initialize() -> void:
 	RunCfg.intro_completed = true
+	# Keep stray keystrokes from whatever else is being typed out of the test window.
+	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
 	if FileAccess.file_exists(SAVE):
 		_save_backup = FileAccess.get_file_as_string(SAVE)
 	var args := OS.get_cmdline_user_args()

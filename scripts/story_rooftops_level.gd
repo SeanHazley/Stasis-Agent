@@ -181,15 +181,6 @@ static func build(root: Node3D) -> Dictionary:
 		{"pos": Vector3(24.0, 2.0, -12.0), "weapon_id": "magnum", "label": "BLACKHAWK .50 MAGNUM"},
 	]
 
-	var gel_caches: Array[Vector3] = [
-		Vector3(20.0, 3.55, 101.0),
-		Vector3(21.0, 1.05, 87.0),
-		Vector3(-25.0, -0.95, 44.0),
-		Vector3(-27.0, 6.05, 22.0),
-		Vector3(25.0, 2.05, -28.0),
-		Vector3(9.0, 4.05, -45.0),
-	]
-
 	return {
 		"layout_version": LAYOUT_VERSION,
 		"level_root": level,
@@ -204,7 +195,6 @@ static func build(root: Node3D) -> Dictionary:
 		"portals": portals,
 		"door_lamps": lamps,
 		"pickups": pickups,
-		"gel_caches": gel_caches,
 		"bounds": Rect2(-31.0, -72.0, 60.0, 196.0),
 	}
 

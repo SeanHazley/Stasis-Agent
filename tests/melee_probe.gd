@@ -15,7 +15,7 @@ func _initialize() -> void:
 	_out = args[0] if args.size() > 0 else "user://melee_shots"
 	DirAccess.make_dir_recursive_absolute(_out)
 	RunCfg.intro_completed = true
-	RunCfg.selected_env = "dockyard"
+	RunCfg.selected_story_level = "story_penthouse"
 	_main = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(_main)
 	current_scene = _main
@@ -37,7 +37,11 @@ func _shot(name: String) -> void:
 
 func _run() -> void:
 	await _wait(30)
-	_main.call("start_run")
+	_main.call("start_story_mode", "story_penthouse")
+	_main.call("end_story_cutscene", true)
+	var _hud_root := _main.get_node_or_null("HUD/Root")
+	if _hud_root and _hud_root.has_method("stop_story_cutscene"):
+		_hud_root.call("stop_story_cutscene")
 	await _wait(30)
 	var hud := _main.get_node("HUD/Root") as CanvasItem
 	hud.visible = false

@@ -15,7 +15,7 @@ func _initialize() -> void:
 		_out = args[0]
 	DirAccess.make_dir_recursive_absolute(_out)
 	RunCfg.intro_completed = false
-	RunCfg.selected_env = "dockyard"
+	RunCfg.selected_story_level = "story_penthouse"
 	_main = (load("res://scenes/main.tscn") as PackedScene).instantiate()
 	root.add_child(_main)
 	call_deferred("_run")

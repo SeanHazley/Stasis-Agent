@@ -61,7 +61,9 @@ func restore(player_pos: Vector3) -> void:
 		var room_z := float(e.get("room_z", 999.0))
 		var prime_z := float(e.get("prime_z", 999.0))
 		var next_room_z := _next_room_z(i)
-		if player_pos.z < next_room_z - 2.0:
+		# Rooms can also be left behind vertically (Mission 01's alley is 85 m under the dock).
+		var above := e.has("past_above_y") and player_pos.y > float(e["past_above_y"])
+		if player_pos.z < next_room_z - 2.0 or above:
 			# The player is already past this room.
 			s["cleared"] = true
 			s["primed"] = true

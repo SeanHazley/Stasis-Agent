@@ -253,8 +253,17 @@ static func _bullet_visible(enemy: Node) -> bool:
 	return false
 
 
+static func _is_floor_mesh(mesh: Mesh) -> bool:
+	if mesh is PlaneMesh:
+		return true
+	if mesh is BoxMesh:
+		var sz: Vector3 = (mesh as BoxMesh).size
+		return sz.y <= 0.6 and sz.x >= 8.0 and sz.z >= 8.0
+	return false
+
+
 static func _find_floor(node: Node) -> bool:
-	if node is MeshInstance3D and (node as MeshInstance3D).mesh is PlaneMesh:
+	if node is MeshInstance3D and _is_floor_mesh((node as MeshInstance3D).mesh):
 		var mat: Material = (node as MeshInstance3D).get_active_material(0)
 		if mat == null:
 			mat = (node as MeshInstance3D).mesh.surface_get_material(0)

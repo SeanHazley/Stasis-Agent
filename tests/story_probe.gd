@@ -1,6 +1,7 @@
 extends SceneTree
 
-## Dev helper: plays Mission 01 end to end. Checks posted guards stay unaware, the alarm
+## Dev helper: plays Mission 01 end to end: the alley start, the freight lift up the tower,
+## then checks posted guards stay unaware, the alarm
 ## ripples, reinforcements trickle in through doors (not all at once), they route toward
 ## the player, ammo drops work, save/load mid-mission works, then exfil and completion.
 ## Run windowed:  godot --path . --resolution 1280x720 -s tests/story_probe.gd -- <shot_dir>
@@ -19,6 +20,8 @@ const SAVE := "user://stasis_agent_save.json"
 
 func _initialize() -> void:
 	RunCfg.intro_completed = true
+	# Keep stray keystrokes from whatever else is being typed out of the test window.
+	DisplayServer.window_set_flag(DisplayServer.WINDOW_FLAG_NO_FOCUS, true)
 	if FileAccess.file_exists(SAVE):
 		_save_backup = FileAccess.get_file_as_string(SAVE)
 	var args := OS.get_cmdline_user_args()
@@ -153,15 +156,64 @@ func _run() -> void:
 	_m.call("end_story_cutscene", true)
 	await _wait(10)
 
-	# 1) Opening: outside the complex, guards on station, nobody aware.
+	# 1) Opening: a back alley at street level, the yard guards on station, nobody aware.
 	var p := _player()
-	_check(p.global_position.z > 110.0, "player starts out on the landing dock (z=%.1f)" % p.global_position.z)
+	var data: Dictionary = _m.get("_story_data")
+	var sy := float(data.get("street_y", -85.0))
+	_check(p.global_position.y < sy + 1.0 and p.global_position.z > 200.0, "player starts in the back alley at street level (%s)" % str(p.global_position.snapped(Vector3.ONE * 0.1)))
 	var start_alive := _alive().size()
-	_check(start_alive >= 5 and start_alive <= 8, "only garden + terrace guards exist at start (%d)" % start_alive)
+	_check(start_alive == 8, "only the eight street-level guards exist at start (%d)" % start_alive)
 	_check(_dormant_count() == start_alive, "all starting guards are unaware")
-	await _shot("s01_landing_dock")
+	await _shot("s00_alley_start")
 	await _secs(3.0)
-	_check(_dormant_count() == _alive().size(), "guards stay unaware while Nocturne waits at the dock")
+	_check(_dormant_count() == _alive().size(), "guards stay unaware while Nocturne waits in the alley")
+	_check(_alive().size() == start_alive, "street-level guards survive standing far below the gala floors")
+	var obj := str((_m.call("get_story_status") as Dictionary).get("objective", ""))
+	_check(obj.contains("alley"), "objective points down the alley (%s)" % obj)
+
+	# 1b) The freight lift: clear the yard, step into the car, ride up the tower to the sky dock.
+	_kill_all()
+	await _wait(3)
+	var lift := data.get("lift") as Node3D
+	_check(lift != null, "Mission 01 has a freight lift")
+	_tp(Vector3(lift.global_position.x, sy, lift.global_position.z + 0.3), PI)
+	await _secs(1.6)
+	_check(bool(lift.call("is_riding")), "stepping into the lift starts the ride")
+	_check(bool(p.get("ride_lock")), "Nocturne is held on the car while it rides")
+	Input.action_press("move_forward")
+	await _secs(4.5)
+	Input.action_release("move_forward")
+	await _shot("s00b_lift_ride")
+	var car_y := (lift.call("car_origin") as Vector3).y
+	_check(absf(p.global_position.y - car_y) < 0.12, "stands on the car floor mid-ride (player %.2f, car %.2f)" % [p.global_position.y, car_y])
+	_check(car_y > sy + 8.0 and car_y < -8.0, "the car is climbing the tower (y %.1f)" % car_y)
+	var foot := Vector2(p.global_position.x - lift.global_position.x, p.global_position.z - lift.global_position.z)
+	_check(foot.length() < 1.2, "walking does nothing while riding (%.2f m off centre)" % foot.length())
+	var t_ride := Time.get_ticks_msec()
+	while bool(lift.call("is_riding")) and Time.get_ticks_msec() - t_ride < 16000:
+		await _wait(5)
+	_check(not bool(lift.call("is_riding")), "the lift arrives at the top")
+	_check(absf(p.global_position.y) < 0.3, "arrives level with the sky dock (y %.2f)" % p.global_position.y)
+	_check(not bool(p.get("ride_lock")), "Nocturne is free to move on arrival")
+	var dock := 0
+	var dock_dormant := 0
+	for e in _alive():
+		if int(e.get_meta("story_enc", -1)) >= 1:
+			dock += 1
+			if bool(e.get("dormant")):
+				dock_dormant += 1
+	_check(dock >= 5 and dock <= 8, "garden + terrace guards are on station once the lift is boarded (%d)" % dock)
+	_check(dock_dormant == dock, "dock guards are unaware of the arrival")
+	await _shot("s00c_lift_top")
+	# Step off north across the threshold onto the dock.
+	_tp(p.global_position, 0.0)
+	Input.action_press("move_forward")
+	await _secs(1.6)
+	Input.action_release("move_forward")
+	_check(p.global_position.z < 136.0 and p.global_position.y > -0.3, "walks off the lift onto the sky dock (z %.1f)" % p.global_position.z)
+	await _shot("s01_landing_dock")
+	_kill_all(1)
+	await _wait(3)
 	_tp(Vector3(0.0, 0.1, 108.0))
 	await _shot("s02_sky_garden")
 
@@ -186,12 +238,11 @@ func _run() -> void:
 	_check(arrivals.max() <= 2, "reinforcements trickle in, never a burst (max %d/s)" % arrivals.max())
 
 	# 3) Ammo drops.
-	var gels_before := get_nodes_in_group("gel_pickup").size()
 	_kill_all()
 	await _wait(4)
 	var ammo_n := get_nodes_in_group("ammo_pickup").size()
 	_check(ammo_n > 0, "dead guards drop ammo (%d boxes)" % ammo_n)
-	_check(get_nodes_in_group("gel_pickup").size() > gels_before, "dead guards still drop gels")
+	_check(get_nodes_in_group("gel_pickup").is_empty(), "dead guards drop no gels")
 	var ammo_res: Dictionary = p.get("ammo_reserve")
 	ammo_res["pistol"] = 0
 	p.set("ammo_reserve", ammo_res)

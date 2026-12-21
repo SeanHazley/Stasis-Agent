@@ -37,6 +37,7 @@ var _spot_pause := 0.0
 var _melee_knock := Vector3.ZERO
 ## How far a guard on station can pick Nocturne out (dusk shortens it), and how fast.
 var sight_range := 22.0
+var _kill_y := NAN
 var notice_mult := 1.0
 ## Rooftop missions: never walk off a roof edge (gaps between buildings, street below).
 var edge_guard := false
@@ -52,8 +53,6 @@ var death_cause := ""
 var move_speed := 2.15
 var shoot_interval := 2.4
 var shot_damage := 8.0
-var tutorial_passive := false
-var tutorial_no_shoot := false
 var is_grenadier := false
 ## rifleman | grenadier | breacher | marksman | juggernaut
 var kind := "rifleman"
@@ -163,8 +162,6 @@ func _ready() -> void:
 
 
 func configure(wave: int, grenadier: bool = false, kind_id: String = "") -> void:
-	tutorial_passive = false
-	tutorial_no_shoot = false
 	_wave_num = maxi(wave, 1)
 	kind = kind_id if kind_id != "" else ("grenadier" if grenadier else "rifleman")
 	is_grenadier = kind == "grenadier"
@@ -238,15 +235,6 @@ func _fire_range() -> float:
 
 func _sight_range() -> float:
 	return 44.0 if kind == "marksman" else 34.0
-
-
-func configure_tutorial(passive: bool, can_shoot: bool = false, hp: float = 100.0) -> void:
-	tutorial_passive = passive
-	tutorial_no_shoot = not can_shoot
-	health = hp
-	move_speed = 0.0 if passive else 1.85
-	shoot_interval = 2.6
-	shot_damage = 4.0
 
 
 func head_position() -> Vector3:
@@ -328,14 +316,13 @@ func take_body_hit(amount: float, from: Vector3 = Vector3.ZERO, hit_pos: Vector3
 	if _grenade_windup > 0.0:
 		_grenade_windup = minf(_grenade_windup + 0.22 * strength, 0.95)
 	# Tactical hit reaction: duck back into cover early, or scramble/sidestep to safety!
-	if not tutorial_passive and not tutorial_no_shoot:
-		if cover_state == "peeking":
-			_cover_peek_t = minf(_cover_peek_t, 0.14)
-		elif cover_state == "none":
-			if _can_use_cover():
-				_cover_search_cd = 0.0
-			if _evade_cd <= 0.0 and kind in ["rifleman", "grenadier", "breacher"]:
-				_trigger_evade(src)
+	if cover_state == "peeking":
+		_cover_peek_t = minf(_cover_peek_t, 0.14)
+	elif cover_state == "none":
+		if _can_use_cover():
+			_cover_search_cd = 0.0
+		if _evade_cd <= 0.0 and kind in ["rifleman", "grenadier", "breacher"]:
+			_trigger_evade(src)
 
 	# Immediate hit-frame pose kick so reactions read immediately, even in time-stop.
 	if _visual:
@@ -430,23 +417,14 @@ func release_execute_death(from: Vector3 = Vector3.ZERO) -> void:
 		ping.shatter()
 	var hp := head_position()
 	Blood.hit(self, hp, hp - src, true)
-	_spawn_gel(true)
+	_drop_ammo()
 	_play_death(visual, visual.get_node_or_null("Head") as Node3D, true, _held_away)
 
 
-## Spawn Bio-Gel Canister pickup in live arena matches.
-func _spawn_gel(head: bool) -> void:
+## Every hostile drops some ammo where it falls; heavies carry more.
+func _drop_ammo() -> void:
 	if get_tree() == null or get_tree().get_first_node_in_group("match") == null:
 		return
-	var gel_amt := 2 if (head or death_cause == "takedown" or death_cause == "execute") else 1
-	if kind == "juggernaut":
-		gel_amt += 2
-	var player := get_tree().get_first_node_in_group("player")
-	if player and player.has_method("has_upgrade") and bool(player.call("has_upgrade", "enh_gel_Magnet")):
-		if randf() < 0.5:
-			gel_amt += 1
-	GelPickup.spawn(self, global_position + Vector3(randf_range(-0.25, 0.25), 0.0, randf_range(-0.25, 0.25)), gel_amt)
-	# Every hostile drops some ammo next to the gel; heavies carry more.
 	var side := Vector3(randf_range(-1.0, 1.0), 0.0, randf_range(-1.0, 1.0)).normalized() * 0.8
 	_AmmoPickup.spawn(self, global_position + side, 2.0 if kind == "juggernaut" else 1.0)
 
@@ -506,7 +484,11 @@ func _slide() -> void:
 				velocity.x = 0.0
 				velocity.z = 0.0
 	move_and_slide()
-	if global_position.y < -14.0 and not dead:
+	# Fell off the level: 14 m below where this enemy started (street-level guards in
+	# Mission 01's alley start far below the usual y = 0 floors).
+	if is_nan(_kill_y):
+		_kill_y = minf(-14.0, global_position.y - 14.0)
+	if global_position.y < _kill_y and not dead:
 		take_body_hit(9999.0, global_position + Vector3(0.0, 4.0, 0.0))
 
 
@@ -580,17 +562,6 @@ func _physics_process(delta: float) -> void:
 		_animate_body(delta)
 		return
 
-	if tutorial_passive:
-		_leave_cover()
-		laser.visible = false
-		velocity.x = 0.0
-		velocity.z = 0.0
-		if player and not bool(player.get("dead")):
-			face_point(player.global_position)
-		_slide()
-		_animate_body(delta)
-		return
-
 	if player == null or bool(player.get("dead")):
 		_leave_cover()
 		laser.visible = false
@@ -601,9 +572,9 @@ func _physics_process(delta: float) -> void:
 
 	var dist := global_position.distance_to(player.global_position)
 	var sees := dist < _sight_range() and _sees(player)
-	if _burst_left > 0 and not tutorial_no_shoot:
+	if _burst_left > 0:
 		_tick_burst(player, delta)
-	if not tutorial_no_shoot and _grenade_windup > 0.0:
+	if _grenade_windup > 0.0:
 		laser.visible = false
 		face_point(player.global_position)
 		velocity.x = move_toward(velocity.x, 0.0, 10.0 * delta)
@@ -613,7 +584,7 @@ func _physics_process(delta: float) -> void:
 			_grenade_target = player.global_position
 		if _grenade_windup <= 0.0:
 			_throw_grenade()
-	elif not tutorial_no_shoot and _evade_t > 0.0:
+	elif _evade_t > 0.0:
 		_evade_t -= delta
 		face_point(player.global_position)
 		laser.visible = false
@@ -623,52 +594,47 @@ func _physics_process(delta: float) -> void:
 		pass
 	elif sees:
 		face_point(player.global_position)
-		if tutorial_no_shoot:
-			_windup = 0.0
-			laser.visible = false
-			_strafe(player, delta)
+		if is_grenadier and dist < 24.0:
+			_grenade_cd -= delta
+		if is_grenadier and _grenade_cd <= 0.0 and _windup <= 0.0 and _stagger_time <= 0.0 and _flinch < 0.25 and dist >= 6.0 and dist <= 22.0 and _grenade_follow <= 0.0:
+			_begin_grenade_throw(player)
+		elif _windup > 0.0:
+			_windup -= delta
+			_aim_laser()
+			if kind == "marksman":
+				velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
+				velocity.z = move_toward(velocity.z, 0.0, 12.0 * delta)
+			else:
+				_combat_move(player, delta)
+				velocity.x *= 0.42
+				velocity.z *= 0.42
+			if _windup <= 0.0:
+				_fire_at_player()
+				_cooldown = shoot_interval * randf_range(0.82, 1.12)
+				laser.visible = false
 		else:
-			if is_grenadier and dist < 24.0:
-				_grenade_cd -= delta
-			if is_grenadier and _grenade_cd <= 0.0 and _windup <= 0.0 and _stagger_time <= 0.0 and _flinch < 0.25 and dist >= 6.0 and dist <= 22.0 and _grenade_follow <= 0.0:
-				_begin_grenade_throw(player)
-			elif _windup > 0.0:
-				_windup -= delta
-				_aim_laser()
-				if kind == "marksman":
-					velocity.x = move_toward(velocity.x, 0.0, 12.0 * delta)
-					velocity.z = move_toward(velocity.z, 0.0, 12.0 * delta)
+			laser.visible = false
+			_cooldown -= delta
+			if _can_use_cover() and _cover_search_cd <= 0.0 and _burst_left <= 0:
+				var found_cover := find_cover_spot(player)
+				if not found_cover.is_empty():
+					enter_cover_seek(found_cover)
+				else:
+					_cover_search_cd = randf_range(1.4, 2.3)
+			if cover_state == "none":
+				if _cooldown <= 0.0 and dist < _fire_range() and _burst_left <= 0:
+					_begin_windup(player)
 				else:
 					_combat_move(player, delta)
-					velocity.x *= 0.42
-					velocity.z *= 0.42
-				if _windup <= 0.0:
-					_fire_at_player()
-					_cooldown = shoot_interval * randf_range(0.82, 1.12)
-					laser.visible = false
-			else:
-				laser.visible = false
-				_cooldown -= delta
-				if _can_use_cover() and _cover_search_cd <= 0.0 and _burst_left <= 0:
-					var found_cover := find_cover_spot(player)
-					if not found_cover.is_empty():
-						enter_cover_seek(found_cover)
-					else:
-						_cover_search_cd = randf_range(1.4, 2.3)
-				if cover_state == "none":
-					if _cooldown <= 0.0 and dist < _fire_range() and _burst_left <= 0:
-						_begin_windup(player)
-					else:
-						_combat_move(player, delta)
-						if _burst_left > 0 and kind != "marksman":
-							velocity.x *= 0.50
-							velocity.z *= 0.50
+					if _burst_left > 0 and kind != "marksman":
+						velocity.x *= 0.50
+						velocity.z *= 0.50
 	else:
 		_windup = 0.0
 		laser.visible = false
-		if is_grenadier and not tutorial_no_shoot and dist < 24.0:
+		if is_grenadier and dist < 24.0:
 			_grenade_cd -= delta
-		if is_grenadier and not tutorial_no_shoot and _grenade_cd <= 0.0 and _stagger_time <= 0.0 and _flinch < 0.25 and dist >= 6.0 and dist <= 22.0 and _grenade_follow <= 0.0:
+		if is_grenadier and _grenade_cd <= 0.0 and _stagger_time <= 0.0 and _flinch < 0.25 and dist >= 6.0 and dist <= 22.0 and _grenade_follow <= 0.0:
 			face_point(player.global_position)
 			_begin_grenade_throw(player)
 		elif _can_use_cover() and _cover_search_cd <= 0.0 and dist < _fire_range() + 4.0:
@@ -678,8 +644,8 @@ func _physics_process(delta: float) -> void:
 			else:
 				_cover_search_cd = randf_range(1.4, 2.4)
 		if cover_state == "none":
-			# Hunt: route cleanly across multi-chamber doorways and flank around obstacles
-			# so waves never stall behind cover or walls.
+			# Hunt: flank around obstacles toward the player
+			# so guards never stall behind cover or walls.
 			_hunt_player(player, delta)
 	_separate()
 	if _flinch_push.length_squared() > 0.01:
@@ -716,9 +682,9 @@ func _die(head: bool, from: Vector3) -> void:
 	else:
 		away = away.normalized()
 
-	# Held Execute victims drop their gel when the shot actually lands.
+	# Held Execute victims drop their ammo when the shot actually lands.
 	if not _exec_hold:
-		_spawn_gel(head)
+		_drop_ammo()
 
 	died.emit(self)
 	var visual := get_node("Visual") as Node3D
@@ -1685,7 +1651,7 @@ func _apply_grenadier_look() -> void:
 
 
 func _can_use_cover() -> bool:
-	return (not tutorial_passive) and (not tutorial_no_shoot) and (kind in ["rifleman", "grenadier", "marksman"])
+	return (kind in ["rifleman", "grenadier", "marksman"])
 
 
 func _leave_cover() -> void:
@@ -1752,41 +1718,15 @@ func _get_match() -> Node:
 
 func _is_point_playable(pt: Vector3, margin: float = 0.65) -> bool:
 	var m := _get_match()
-	if m == null:
+	if m == null or not m.has_method("is_point_in_playable_area"):
 		return true
-	if m.has_method("is_point_in_playable_area"):
-		return bool(m.call("is_point_in_playable_area", pt, margin))
-	if m.has_method("get_active_chamber_bounds"):
-		var r: Variant = m.call("get_active_chamber_bounds")
-		if r is Rect2 and (r as Rect2).size.length_squared() > 0.1:
-			var ir := (r as Rect2).grow(-margin)
-			if ir.size.x > 0.2 and ir.size.y > 0.2:
-				return ir.has_point(Vector2(pt.x, pt.z))
-	if m.has_method("get_map_bounds"):
-		var mb: Variant = m.call("get_map_bounds")
-		if mb is Rect2 and (mb as Rect2).size.length_squared() > 0.1:
-			var imb := (mb as Rect2).grow(-margin)
-			if imb.size.x > 0.2 and imb.size.y > 0.2:
-				return imb.has_point(Vector2(pt.x, pt.z))
-	return absf(pt.x) <= 17.4 and absf(pt.z) <= 17.4
+	return bool(m.call("is_point_in_playable_area", pt, margin))
 
 
-func _chamber_rect_for(world_pos: Vector3) -> Rect2:
+## The mission's outline, for keeping flanking and patrol points on the map.
+func _area_rect() -> Rect2:
 	var m := _get_match()
-	if m == null:
-		return Rect2()
-	if m.has_method("get_chamber_at_point"):
-		var idx: int = int(m.call("get_chamber_at_point", world_pos))
-		var chs: Variant = m.get("chambers")
-		if idx >= 0 and chs is Array and idx < (chs as Array).size():
-			var entry: Variant = (chs as Array)[idx]
-			if entry is Dictionary and entry.get("bounds") is Rect2:
-				return entry["bounds"] as Rect2
-	if m.has_method("get_active_chamber_bounds"):
-		var r: Variant = m.call("get_active_chamber_bounds")
-		if r is Rect2 and (r as Rect2).size.length_squared() > 0.1:
-			return r as Rect2
-	if m.has_method("get_map_bounds"):
+	if m != null and m.has_method("get_map_bounds"):
 		var mb: Variant = m.call("get_map_bounds")
 		if mb is Rect2 and (mb as Rect2).size.length_squared() > 0.1:
 			return mb as Rect2
@@ -1801,65 +1741,6 @@ func _clamp_to_rect(pt: Vector3, rect: Rect2, inset: float = 0.95) -> Vector3:
 	var min_z := rect.position.y + minf(inset, rect.size.y * 0.35)
 	var max_z := rect.end.y - minf(inset, rect.size.y * 0.35)
 	return Vector3(clampf(pt.x, min_x, max_x), pt.y, clampf(pt.z, min_z, max_z))
-
-
-func _near_open_doorway(pt: Vector3, min_clear: float = 1.45) -> bool:
-	var m := _get_match()
-	if m == null or not m.has_method("get_open_doorways"):
-		return false
-	var doors: Variant = m.call("get_open_doorways")
-	if not (doors is Array):
-		return false
-	for d in (doors as Array):
-		if d is Dictionary and d.get("pos") is Vector3:
-			var dp: Vector3 = d["pos"] as Vector3
-			var flat_d := Vector2(pt.x - dp.x, pt.z - dp.z).length()
-			if flat_d < min_clear:
-				return true
-	return false
-
-
-func _next_doorway_toward(from_ch: int, to_ch: int) -> Dictionary:
-	var m := _get_match()
-	if m == null or from_ch < 0 or to_ch < 0 or from_ch == to_ch:
-		return {}
-	if not m.has_method("get_open_doorways"):
-		return {}
-	var raw_doors: Variant = m.call("get_open_doorways")
-	if not (raw_doors is Array) or (raw_doors as Array).is_empty():
-		return {}
-	var doors := raw_doors as Array
-	# BFS over chamber connectivity (typically 4 chambers -> instant).
-	var visited: Dictionary = {from_ch: true}
-	var queue: Array[Dictionary] = [{"ch": from_ch, "first": {}}]
-	var head := 0
-	while head < queue.size():
-		var cur: Dictionary = queue[head]
-		head += 1
-		var ch_id := int(cur["ch"])
-		for d in doors:
-			if not (d is Dictionary):
-				continue
-			var a := int(d.get("from_chamber", d.get("from", -1)))
-			var b := int(d.get("to_chamber", d.get("to", -1)))
-			var nxt := -1
-			if a == ch_id:
-				nxt = b
-			elif b == ch_id:
-				nxt = a
-			if nxt < 0 or visited.has(nxt):
-				continue
-			var first_door: Dictionary = (cur["first"] as Dictionary) if not (cur["first"] as Dictionary).is_empty() else {
-				"pos": d.get("pos", Vector3.ZERO),
-				"along_z": bool(d.get("along_z", false)),
-				"width": float(d.get("width", 5.4)),
-				"next_chamber": nxt,
-			}
-			if nxt == to_ch:
-				return first_door
-			visited[nxt] = true
-			queue.append({"ch": nxt, "first": first_door})
-	return {}
 
 
 func _probe_floor_y(pt: Vector3) -> Variant:
@@ -1947,8 +1828,6 @@ func find_cover_spot(player: Node3D) -> Dictionary:
 			var spot: Vector3 = (cand["pos"] as Vector3) + hit_n * 0.62
 			spot.y = global_position.y
 			if not _is_point_playable(spot, 0.65):
-				continue
-			if _near_open_doorway(spot, 1.45):
 				continue
 			if has_floor:
 				var fy: Variant = _probe_floor_y(spot)
@@ -2299,46 +2178,12 @@ func _hunt_player(player: Node3D, delta: float) -> void:
 			_dest = rg as Vector3
 			_move_toward_dest(delta, 1.0)
 			return
-	var target_goal := Vector3.ZERO
-	var through_door := false
-	var sealed_away := false
-	if m != null and m.has_method("is_multi_chamber") and bool(m.call("is_multi_chamber")) and m.has_method("get_chamber_at_point"):
-		var my_ch := int(m.call("get_chamber_at_point", global_position))
-		var pl_ch := int(m.call("get_chamber_at_point", player.global_position))
-		if my_ch >= 0 and pl_ch >= 0 and my_ch != pl_ch:
-			var door := _next_doorway_toward(my_ch, pl_ch)
-			if not door.is_empty():
-				var dpos: Vector3 = door["pos"] as Vector3
-				var along_z := bool(door.get("along_z", false))
-				var dwidth := float(door.get("width", 5.4))
-				var nxt_ch := int(door.get("next_chamber", pl_ch))
-				var chs: Variant = m.get("chambers")
-				var nxt_center := player.global_position
-				if chs is Array and nxt_ch >= 0 and nxt_ch < (chs as Array).size():
-					var ce: Variant = (chs as Array)[nxt_ch]
-					if ce is Dictionary and ce.get("center") is Vector3:
-						nxt_center = ce["center"] as Vector3
-				var pass_axis := Vector3(1.0, 0.0, 0.0) if along_z else Vector3(0.0, 0.0, 1.0)
-				var lat_axis := Vector3(0.0, 0.0, 1.0) if along_z else Vector3(1.0, 0.0, 0.0)
-				if (nxt_center - dpos).dot(pass_axis) < 0.0:
-					pass_axis = -pass_axis
-				target_goal = dpos + pass_axis * 1.8 + lat_axis * (_door_bias * dwidth)
-				target_goal.y = global_position.y
-				through_door = true
-			else:
-				sealed_away = true
-	if through_door:
-		_dest = target_goal
-	elif sealed_away:
-		if _dest == Vector3.ZERO or _nav_repath_t <= 0.0 or Vector2(_dest.x - global_position.x, _dest.z - global_position.z).length() < 1.05:
-			_dest = _pick_patrol_point()
-			_nav_repath_t = randf_range(1.6, 2.8)
-	elif _dest == Vector3.ZERO or _nav_repath_t <= 0.0 or Vector2(_dest.x - global_position.x, _dest.z - global_position.z).length() < 1.05:
+	if _dest == Vector3.ZERO or _nav_repath_t <= 0.0 or Vector2(_dest.x - global_position.x, _dest.z - global_position.z).length() < 1.05:
 		var flank_r := 3.2 if kind == "breacher" else 4.8
 		var flank := Vector3(randf_range(-flank_r, flank_r), 0.0, randf_range(-flank_r, flank_r))
 		var goal := player.global_position + flank
 		goal.y = global_position.y
-		var rect := _chamber_rect_for(player.global_position)
+		var rect := _area_rect()
 		if rect.size.length_squared() > 0.1:
 			goal = _clamp_to_rect(goal, rect, 1.0)
 		elif not _is_point_playable(goal, 0.85):
@@ -2346,7 +2191,7 @@ func _hunt_player(player: Node3D, delta: float) -> void:
 			goal.y = global_position.y
 		_dest = goal
 		_nav_repath_t = randf_range(1.1, 2.0)
-	_move_toward_dest(delta, 1.0 if through_door else 0.92)
+	_move_toward_dest(delta, 0.92)
 
 
 func set_dormant(look: Vector3, patrol: Array) -> void:
@@ -2478,7 +2323,7 @@ func _tick_dormant(player: Node3D, delta: float) -> void:
 
 
 func _pick_patrol_point() -> Vector3:
-	var rect := _chamber_rect_for(global_position)
+	var rect := _area_rect()
 	if rect.size.length_squared() > 0.1:
 		var inset := minf(1.4, minf(rect.size.x, rect.size.y) * 0.25)
 		for _try in 6:
