@@ -29,6 +29,34 @@ const SPEAKER_META := {
 	},
 }
 
+const MISSION4_DIALOGUE: Array[Dictionary] = [
+	{
+		"speaker": "sand",
+		"line": "Syndicate dig crews have been working under an old burial ground for a month. Three nights ago they stopped answering their radios.",
+		"voice": "m4_01",
+	},
+	{
+		"speaker": "nocturne",
+		"line": "There's one mausoleum in the middle of an empty field. Subtle.",
+		"voice": "m4_02",
+	},
+	{
+		"speaker": "sand",
+		"line": "The stair is inside it. Some of the crew are still down there with rifles. The rest are still walking, and that is the problem.",
+		"voice": "m4_03",
+	},
+	{
+		"speaker": "nocturne",
+		"line": "So aim for the head. And whatever woke them up?",
+		"voice": "m4_04",
+	},
+	{
+		"speaker": "sand",
+		"line": "At the bottom. Put it back to sleep.",
+		"voice": "m4_05",
+	},
+]
+
 const MISSION3_DIALOGUE: Array[Dictionary] = [
 	{
 		"speaker": "sand",

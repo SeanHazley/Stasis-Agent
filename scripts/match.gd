@@ -3,10 +3,15 @@ extends Node3D
 ## Story-mode match: builds the selected mission, spawns Nocturne, runs the story director
 ## (guards posted ahead of him, reinforcements on alarm), saves and loads mid-mission.
 
+const _Loadout := preload("res://scripts/loadout.gd")
 const _RunConfig = preload("res://scripts/run_config.gd")
 const _StoryPenthouse = preload("res://scripts/story_penthouse_level.gd")
 const _StoryCitadel = preload("res://scripts/story_citadel_level.gd")
 const _StoryRooftops = preload("res://scripts/story_rooftops_level.gd")
+const _StoryTomb := preload("res://scripts/story_tomb_level.gd")
+const _Zombie := preload("res://scripts/zombie.gd")
+const _TombBoss := preload("res://scripts/tomb_boss.gd")
+const _AmmoPickup := preload("res://scripts/ammo_pickup.gd")
 const _StoryDirector := preload("res://scripts/story_director.gd")
 const _WeaponPickup = preload("res://scripts/weapon_pickup.gd")
 const _SaveManager := preload("res://scripts/save_manager.gd")
@@ -43,6 +48,10 @@ var _gas: MeshInstance3D = null
 var _last_safe := Vector3.ZERO
 var _recall_cd := 0.0
 var _director: _StoryDirector = null
+# Mission 04: the Hollow Warden.
+var _boss: Node3D = null
+var boss_active := false
+var _boss_dead_t := -1.0
 var _shot_mag: Dictionary = {}
 
 
@@ -60,6 +69,22 @@ func is_citadel() -> bool:
 
 func is_rooftops() -> bool:
 	return current_env == "story_rooftops"
+
+
+func is_tomb() -> bool:
+	return current_env == "story_tomb"
+
+
+## For the HUD's boss bar. Empty when there is no fight on.
+func get_boss_status() -> Dictionary:
+	if not boss_active or _boss == null or not is_instance_valid(_boss):
+		return {}
+	return {
+		"name": _TombBoss.DISPLAY_NAME,
+		"health": float(_boss.get("health")),
+		"max_health": float(_boss.get("max_health")),
+		"phase": int(_boss.get("phase")),
+	}
 
 
 func get_story_status() -> Dictionary:
@@ -81,6 +106,9 @@ func get_story_status() -> Dictionary:
 		for node in get_tree().get_nodes_in_group("enemy"):
 			if is_instance_valid(node) and not bool(node.get("dead")):
 				guards_alive += 1
+	if is_tomb() and _director:
+		# Counts the dead still under the floor too, so it runs down to nothing.
+		guards_alive = _director.remaining()
 	var heist_prog := clampf(story_heist_t / LEDGER_HEIST_DUR, 0.0, 1.0)
 	var objective := "Infiltrate the Upper Spires Gala and reach the Host's Study to steal the Syndicate Ledger."
 	var labels := {
@@ -109,6 +137,31 @@ func get_story_status() -> Dictionary:
 			objective = "Climb the fire escape to the Meridian tower roof."
 		else:
 			objective = "The helipad is across the last gap. Get on it."
+	elif is_tomb():
+		labels = {
+			"item": "THE PIT", "goal": "THE PIT", "take": "", "taking": "",
+			"complete_title": "MISSION 04 COMPLETE",
+			"complete_line": "The Warden is stone again. Whatever the Syndicate dug for stays buried.",
+			"complete_stat": "THE HOLLOW WARDEN DESTROYED",
+		}
+		var tp := (player as Node3D).global_position if player is Node3D else Vector3(0.0, 0.0, 999.0)
+		var ts := _StoryTomb.S
+		if story_complete:
+			objective = "MISSION 04 COMPLETE — THE WARDEN IS DEAD"
+		elif _boss_dead_t >= 0.0:
+			objective = "The fire in its ribs is going out."
+		elif boss_active:
+			objective = "Destroy the Hollow Warden."
+		elif tp.y > -1.5:
+			objective = "Follow the dirt road to the graveyard. The way down is inside the mausoleum."
+		elif tp.z > 36.0 * ts:
+			objective = "Ossuary. Go deeper. The dead here don't stay down on their own."
+		elif tp.z > -8.0 * ts:
+			objective = "Crypt of Sarcophagi. The grand stair is at the north end."
+		elif tp.z > -82.0 * ts:
+			objective = "Hall of the Buried Kings. Fight through to the last stair."
+		else:
+			objective = "Something is sitting in the pit. Finish this."
 	elif is_citadel():
 		labels = {
 			"item": "ARCHIVE CIPHER", "goal": "ARCHIVE CIPHER", "take": "TAKE THE CIPHER",
@@ -209,10 +262,23 @@ func _ready() -> void:
 	_prewarm_enemy_kinds()
 	var skip_menu := _RunConfig.skip_menu_on_reload
 	_RunConfig.skip_menu_on_reload = false
+	var from_checkpoint := _RunConfig.retry_checkpoint
+	_RunConfig.retry_checkpoint = false
+	var again := skip_menu and _RunConfig.retry_run
+	var pick_guns := again and _RunConfig.retry_loadout
+	_RunConfig.retry_run = false
+	_RunConfig.retry_loadout = false
 	if skip_menu:
 		load_environment(_RunConfig.selected_story_level)
 		_ensure_player_signals()
-		start_run()
+		if not (from_checkpoint and load_saved_game()):
+			start_run(again)
+		else:
+			var player := get_tree().get_first_node_in_group("player")
+			if player:
+				player.set("health", 100.0)
+		if pick_guns:
+			start_mission1_cutscene(false)
 	else:
 		# The title and menu screens are opaque: nothing is built behind them.
 		load_environment("")
@@ -238,6 +304,15 @@ func _prewarm_enemy_kinds() -> void:
 		e.remove_from_group("enemy")
 		e.configure(1, k == "grenadier", k)
 		e.free()
+	for z in ["zombie", "ghoul"]:
+		var ze := ENEMY_SCENE.instantiate()
+		ze.set_script(_Zombie)
+		ze.call("set_ghoul", z == "ghoul")
+		(ze as Node3D).position = Vector3(0.0, -400.0, 0.0)
+		add_child(ze)
+		ze.remove_from_group("enemy")
+		ze.call("configure", 1, false, z)
+		ze.free()
 	print_verbose("Enemy kinds prewarmed in %d ms" % (Time.get_ticks_msec() - t0))
 
 
@@ -313,7 +388,9 @@ func start_story_mode(level_id: String = "story_penthouse") -> void:
 	# A fresh mission must rebuild its level (gates, doors and props start untouched).
 	_story_data = {}
 	start_run()
-	save_current_game()
+	# With the loadout screen up the mission is saved on deploy, so backing out keeps the old save.
+	if not cutscene_active:
+		save_current_game()
 
 
 func quick_save(path: String = "") -> bool:
@@ -339,7 +416,7 @@ func save_current_game(path: String = "") -> bool:
 	var saved_res: Dictionary = {}
 	if player:
 		if player is Node3D:
-			pos = _lift_safe_pos((player as Node3D).global_position)
+			pos = _checkpoint_pos(_lift_safe_pos((player as Node3D).global_position))
 		pyaw = float(player.get("yaw"))
 		hp = float(player.get("health"))
 		var raw_owned: Variant = player.get("owned_weapons")
@@ -372,6 +449,7 @@ func save_current_game(path: String = "") -> bool:
 		"ammo_mag": saved_mag,
 		"ammo_reserve": saved_res,
 		"upgrades": ups,
+		"loadout": _Loadout.export_active(),
 		"story_ledger_stolen": story_ledger_stolen,
 		"story_triggered": _story_flags(),
 		"story_layout": int(_story_data.get("layout_version", 1)),
@@ -423,6 +501,7 @@ func load_saved_game(path: String = "") -> bool:
 			_story_triggered[str(tk)] = bool(trig_dict[tk])
 
 	load_environment(level_id)
+	_Loadout.import_active(data.get("loadout", {}))
 
 	var default_pos: Vector3 = _story_data.get("spawn_pos", Vector3(0.0, 0.1, 66.0)) as Vector3
 	var saved_pos: Vector3 = default_pos
@@ -486,7 +565,7 @@ func load_saved_game(path: String = "") -> bool:
 			for mk in (mag_var as Dictionary).keys():
 				var mwid := str(mk)
 				if WeaponCatalog.WEAPONS.has(mwid):
-					var mmax := int((WeaponCatalog.WEAPONS[mwid] as Dictionary).get("mag_size", 0))
+					var mmax := int(WeaponCatalog.spec(mwid).get("mag_size", 0))
 					if mmax > 0:
 						p_mag[mwid] = clampi(int((mag_var as Dictionary)[mk]), 0, mmax)
 			player.set("ammo_mag", p_mag)
@@ -496,7 +575,7 @@ func load_saved_game(path: String = "") -> bool:
 			for rk in (res_var as Dictionary).keys():
 				var rwid := str(rk)
 				if WeaponCatalog.WEAPONS.has(rwid):
-					var rmax := int((WeaponCatalog.WEAPONS[rwid] as Dictionary).get("reserve_max", 0))
+					var rmax := int(WeaponCatalog.spec(rwid).get("reserve_max", 0))
 					if rmax < 0:
 						p_res[rwid] = -1
 					elif rmax > 0:
@@ -513,6 +592,8 @@ func load_saved_game(path: String = "") -> bool:
 
 	if story_ledger_stolen:
 		_apply_ledger_stolen_visuals(true)
+	_place_boss()
+	_place_ammo_boxes(saved_pos)
 	var pickups: Array = _story_data.get("pickups", [])
 	for pk in pickups:
 		if pk is Dictionary:
@@ -541,7 +622,8 @@ func load_saved_game(path: String = "") -> bool:
 	return true
 
 
-func start_run() -> void:
+## again: retrying after dying, so skip the loadout screen and take the same guns back in.
+func start_run(again: bool = false) -> void:
 	in_main_menu = false
 	score = 0
 	alive = 0
@@ -577,16 +659,22 @@ func start_run() -> void:
 	_director = _StoryDirector.new()
 	_director.setup(self, _story_data, {})
 	_director.restore(sp)
+	_place_boss()
+	_place_ammo_boxes(sp)
 	if bool(_story_data.get("goal_only", false)):
 		# No item to steal on this one: the run itself is the job.
 		story_ledger_stolen = true
 	_last_safe = sp
-	start_mission1_cutscene()
+	if again and not _Loadout.active_guns.is_empty():
+		deploy_loadout()
+	else:
+		_Loadout.clear_active()
+		start_mission1_cutscene()
 	_ensure_player_signals()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if cutscene_active else Input.MOUSE_MODE_CAPTURED
 
 
-func start_mission1_cutscene() -> void:
+func start_mission1_cutscene(briefing: bool = true) -> void:
 	var hud_root := get_node_or_null("HUD/Root")
 	if hud_root == null or not hud_root.has_method("start_story_cutscene"):
 		return
@@ -595,7 +683,7 @@ func start_mission1_cutscene() -> void:
 	if player:
 		player.set("menu_open", true)
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	hud_root.call("start_story_cutscene", current_env)
+	hud_root.call("start_story_cutscene", current_env, briefing)
 
 
 func end_story_cutscene(_skipped: bool = false) -> void:
@@ -605,6 +693,15 @@ func end_story_cutscene(_skipped: bool = false) -> void:
 		player.set("menu_open", false)
 	if not in_main_menu and not player_down and not story_complete:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+## Hands Nocturne the guns chosen on the loadout screen and saves the start of the mission.
+func deploy_loadout() -> void:
+	var player := get_tree().get_first_node_in_group("player") if is_inside_tree() else null
+	if player and player.has_method("apply_loadout") and not _Loadout.active_guns.is_empty():
+		player.call("apply_loadout", _Loadout.active_guns)
+	_shot_mag.clear()
+	save_current_game()
 
 
 ## Quit from the pause menu: keep the mission (same rule as returning to the menu), then exit.
@@ -617,6 +714,7 @@ func quit_game() -> void:
 func return_to_main_menu() -> void:
 	_save_if_live()
 	_RunConfig.skip_menu_on_reload = false
+	_RunConfig.retry_checkpoint = false
 	Engine.time_scale = 1.0
 	if is_inside_tree():
 		get_tree().paused = false
@@ -627,7 +725,7 @@ func return_to_main_menu() -> void:
 func _save_if_live() -> void:
 	var player := get_tree().get_first_node_in_group("player") if is_inside_tree() else null
 	var is_alive := (not player_down) and (player == null or not bool(player.get("dead")))
-	if not in_main_menu and is_alive and not story_complete:
+	if not in_main_menu and not cutscene_active and is_alive and not story_complete:
 		save_current_game()
 
 
@@ -655,6 +753,8 @@ func load_environment(env_id: String) -> void:
 			_story_data = _StoryCitadel.build(_world_root)
 		"story_rooftops":
 			_story_data = _StoryRooftops.build(_world_root)
+		"story_tomb":
+			_story_data = _StoryTomb.build(_world_root)
 		_:
 			_story_data = {}
 			# A floor for Nocturne to stand on while the menus are up.
@@ -685,6 +785,8 @@ func add_execute_score(count: int) -> void:
 
 func on_player_down() -> void:
 	player_down = true
+	_RunConfig.retry_checkpoint = boss_active
+	_RunConfig.retry_run = true
 
 
 func begin_ledger_heist() -> bool:
@@ -780,6 +882,9 @@ func _process(_delta: float) -> void:
 		_track_footing(p3, real_dt)
 	if _director and _director.tick(real_dt, p3):
 		save_current_game()
+	if is_tomb():
+		_tick_boss(real_dt, p3)
+		return
 	if not story_ledger_stolen:
 		var ledger_pos: Vector3 = _story_data.get("ledger_pos", Vector3(0.0, 0.45, -64.0)) as Vector3
 		var ledger_dist := p3.global_position.distance_to(ledger_pos)
@@ -828,7 +933,96 @@ func _track_footing(p3: Node3D, dt: float) -> void:
 		_last_safe = p3.global_position
 
 
+## Mission 04: the Warden sits on its plinth from the start, as a statue.
+func _place_boss() -> void:
+	if not is_tomb() or story_complete:
+		return
+	var en := ENEMY_SCENE.instantiate() as Node3D
+	en.set_script(_TombBoss)
+	add_child(en)
+	en.global_position = _story_data["boss_pos"] as Vector3
+	en.rotation.y = PI
+	en.set("area", _story_data["boss_area"])
+	en.call("configure", 1, false, "warden")
+	en.connect("died", _on_boss_died)
+	en.connect("phase_changed", _on_boss_phase)
+	_boss = en
+
+
+func _place_ammo_boxes(from: Vector3) -> void:
+	for b in (_story_data.get("ammo_boxes", []) as Array):
+		var p := b as Vector3
+		# Boxes well behind a loaded save were already collected.
+		if p.z < from.z + 6.0:
+			_AmmoPickup.spawn(self, p, 1.5)
+
+
+## Loading mid-fight puts Nocturne back in the pit's doorway, so the fight starts over clean.
+func _checkpoint_pos(p: Vector3) -> Vector3:
+	if is_tomb() and boss_active and not story_complete:
+		return Vector3(0.0, _StoryTomb.Y3 + 0.1, float(_story_data["boss_trigger_z"]) + 5.0)
+	return p
+
+
+func _tick_boss(dt: float, p3: Node3D) -> void:
+	if _boss_dead_t >= 0.0:
+		_boss_dead_t += dt
+		if _boss_dead_t > 5.2:
+			story_complete = true
+			save_current_game()
+			Engine.time_scale = 1.0
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
+	if boss_active or _boss == null:
+		return
+	if p3.global_position.y > _StoryTomb.Y3 + 3.0 or p3.global_position.z > float(_story_data["boss_trigger_z"]):
+		return
+	boss_active = true
+	save_current_game()
+	if _director:
+		_director.on_room_entered(999)
+	var gate := _story_data.get("boss_gate") as Node3D
+	if gate:
+		var tw := create_tween()
+		tw.tween_property(gate, "position:y", 0.0, 0.55).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+		tw.tween_callback(func() -> void:
+			AudioFx.play_3d(self, "warden_slam", gate.global_position, 0.0, 1.3, 60.0)
+		)
+	_boss.call("wake")
+
+
+func _on_boss_phase(_phase: int) -> void:
+	# It roars and the dead answer.
+	var n := 2 if _phase == 2 else 4
+	var player := get_tree().get_first_node_in_group("player") as Node3D
+	var spots: Array = (_story_data.get("boss_graves", []) as Array).duplicate()
+	spots.shuffle()
+	for i in mini(n, spots.size()):
+		var kind_id := "ghoul" if i % 3 == 2 else "zombie"
+		var z := spawn_story_unit(kind_id, spots[i] as Vector3, 3, 99, false, player.global_position if player else Vector3.ZERO, [])
+		if z:
+			z.call("rise")
+
+
+func _on_boss_died(_enemy: Node) -> void:
+	kills += 1
+	score += 2000
+	_boss_dead_t = 0.0
+	# What it raised falls with it, and its fire goes out.
+	for f in get_tree().get_nodes_in_group("enemy_grenade"):
+		if is_instance_valid(f):
+			f.queue_free()
+	for e in get_tree().get_nodes_in_group("enemy"):
+		if is_instance_valid(e) and e != _boss and not bool(e.get("dead")):
+			e.call("take_body_hit", 99999.0, (e as Node3D).global_position + Vector3(0.0, 1.0, 1.0))
+
+
 func _reset_mission_extras() -> void:
+	if _boss and is_instance_valid(_boss):
+		_boss.queue_free()
+	_boss = null
+	boss_active = false
+	_boss_dead_t = -1.0
 	story_alarm_raised = false
 	_ending_t = -1.0
 	_ending_step = 0
@@ -1029,7 +1223,11 @@ func _on_lift_ride_finished() -> void:
 
 func spawn_story_unit(raw_kind: String, pos: Vector3, diff_wave: int, enc_idx: int, dormant: bool, look: Vector3, patrol: Array) -> Node:
 	var kind_id := "rifleman" if (raw_kind == "trooper" or raw_kind.is_empty()) else raw_kind
-	var enemy := ENEMY_SCENE.instantiate() as Enemy
+	var node := ENEMY_SCENE.instantiate()
+	if kind_id in ["zombie", "ghoul"]:
+		node.set_script(_Zombie)
+		node.call("set_ghoul", kind_id == "ghoul")
+	var enemy := node as Enemy
 	add_child(enemy)
 	enemy.global_position = pos
 	enemy.configure(diff_wave, kind_id == "grenadier", kind_id)
@@ -1079,7 +1277,7 @@ func _on_player_ammo_changed(weapon_id: String, mag: int, _mag_max: int, _reserv
 	if player == null:
 		return
 	# Suppressed weapons (the 92FS-SD) are never heard.
-	if bool((WeaponCatalog.WEAPONS.get(weapon_id, {}) as Dictionary).get("suppressed", false)):
+	if bool(WeaponCatalog.spec(weapon_id).get("suppressed", false)):
 		return
 	var radius := 18.0
 	match weapon_id:

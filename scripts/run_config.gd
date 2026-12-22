@@ -5,7 +5,7 @@ extends RefCounted
 
 const CHAR_ORDER: Array[String] = ["vampire"]
 
-const STORY_ORDER: Array[String] = ["story_penthouse", "story_citadel", "story_rooftops"]
+const STORY_ORDER: Array[String] = ["story_penthouse", "story_citadel", "story_rooftops", "story_tomb"]
 
 const STORY_LEVELS: Dictionary = {
 	"story_penthouse": {
@@ -31,6 +31,14 @@ const STORY_LEVELS: Dictionary = {
 		"location": "STORY MODE // ROOFTOPS AT DAWN",
 		"description": "Run the Meridian Skyline to the helipad across eleven rooftops. Time leap the gaps, climb ladders and fire escapes, cross on boards — and keep moving while squads pour out of the stairwells.",
 		"accent": Color(0.46, 0.74, 0.98),
+	},
+	"story_tomb": {
+		"id": "story_tomb",
+		"mission_code": "MISSION 04",
+		"name": "MISSION 04 // THE HOLLOW TOMB",
+		"location": "STORY MODE // BURIAL GROUND AT MIDNIGHT",
+		"description": "A lone mausoleum in an open field hides a stair down to a vast buried tomb. Fight the Syndicate's dig crews and the dead they woke, through the ossuary, the crypt and the Hall of the Buried Kings, to whatever is waiting in the pit.",
+		"accent": Color(0.42, 0.90, 0.74),
 	},
 }
 
@@ -105,6 +113,12 @@ const OUTFIT_STYLES: Array[Dictionary] = [
 static var selected_story_level: String = "story_penthouse"
 static var selected_character: String = "vampire"
 static var skip_menu_on_reload: bool = false
+## Died to the boss: retry from the checkpoint at its door, not from the start of the mission.
+static var retry_checkpoint: bool = false
+## Retrying after dying: straight back in with the same guns, no briefing.
+static var retry_run: bool = false
+## Same, but stop at the loadout screen on the way.
+static var retry_loadout: bool = false
 static var intro_completed: bool = false
 
 static var coat_idx: int = 0

@@ -208,3 +208,114 @@ const WEAPONS: Dictionary = {
 		]
 	}
 }
+
+
+# ==============================================================================
+# LOADOUT: which guns fill which slot, and the parts that can be fitted to them
+# ==============================================================================
+const SIDEARMS: Array[String] = ["pistol", "magnum"]
+const LONGARMS: Array[String] = ["smg", "shotgun", "rifle", "coilgun"]
+
+const SLOTS: Array[String] = ["muzzle", "mag", "sight", "grip", "finish"]
+const SLOT_NAMES := {
+	"muzzle": "MUZZLE", "mag": "MAGAZINE", "sight": "SIGHT", "grip": "HANDLING", "finish": "FINISH",
+}
+
+## mul: multiplies a stat. add: adds to it. set: replaces it.
+## aim_spread scales spread while aiming; zoom narrows the view (degrees) while aiming.
+const PARTS := {
+	"std": {"name": "STANDARD", "desc": "Factory part. No change."},
+	# muzzle
+	"supp_std": {"name": "SUPPRESSOR", "desc": "Guards never hear it fire."},
+	"open": {"name": "OPEN BARREL", "desc": "Hits harder and cycles faster, but every guard nearby hears it.", "mul": {"damage": 1.2, "cooldown": 0.9}},
+	"supp": {"name": "SUPPRESSOR", "desc": "Guards never hear it fire. Rounds hit a little softer.", "mul": {"damage": 0.88, "range": 0.9}, "set": {"suppressed": true}},
+	"comp": {"name": "COMPENSATOR", "desc": "Vents gas upward: much less kick, tighter spread.", "mul": {"recoil": 0.68, "spread": 0.8}},
+	"long": {"name": "LONG BARREL", "desc": "More damage and reach, slightly slower to fire.", "mul": {"damage": 1.14, "range": 1.3, "cooldown": 1.1}},
+	"choke": {"name": "TIGHT CHOKE", "desc": "Holds the pellets together at longer range.", "mul": {"spread": 0.58, "range": 1.15}},
+	# magazine
+	"ext": {"name": "EXTENDED", "desc": "Half as many rounds again. Slower to reload.", "mul": {"mag_size": 1.5, "reload_time": 1.18}},
+	"fast": {"name": "QUICK RELEASE", "desc": "Reloads a third faster.", "mul": {"reload_time": 0.66}},
+	"ap": {"name": "HEAVY ROUNDS", "desc": "More damage per hit. You carry fewer spare rounds.", "mul": {"damage": 1.2, "reserve_max": 0.7}},
+	# sight
+	"dot": {"name": "RED DOT", "desc": "Steadier when you aim. Marks targets from a bit further off.", "mul": {"aim_spread": 0.5}, "add": {"zoom": 3.0, "execute_bonus": 2.0}},
+	"scope": {"name": "SCOPE", "desc": "Strong zoom when you aim. Marks targets from much further off. Kicks harder.", "mul": {"aim_spread": 0.5, "recoil": 1.15}, "add": {"zoom": 14.0, "execute_bonus": 6.0}},
+	# handling
+	"stipple": {"name": "RUBBER GRIP", "desc": "Soaks up the kick.", "mul": {"recoil": 0.75}},
+	"vert": {"name": "FOREGRIP", "desc": "A second handhold: less kick, tighter spread.", "mul": {"recoil": 0.78, "spread": 0.85}},
+	"trigger": {"name": "LIGHT TRIGGER", "desc": "Fires faster, kicks a little more.", "mul": {"cooldown": 0.84, "recoil": 1.12}},
+	# finish (looks only)
+	"black": {"name": "MATTE BLACK", "desc": "Looks only.", "tint": Color(0.085, 0.088, 0.095)},
+	"brass": {"name": "BRASS", "desc": "Looks only.", "tint": Color(0.46, 0.34, 0.16)},
+	"bone": {"name": "BONE", "desc": "Looks only.", "tint": Color(0.50, 0.47, 0.40)},
+	"crimson": {"name": "CRIMSON", "desc": "Looks only.", "tint": Color(0.40, 0.075, 0.075)},
+}
+
+const _FINISHES: Array = ["std", "black", "brass", "bone", "crimson"]
+
+## The first entry of each list is what the gun comes with.
+const OPTIONS := {
+	"pistol": {"muzzle": ["supp_std", "open", "comp"], "mag": ["std", "ext", "fast", "ap"], "sight": ["std", "dot"], "grip": ["std", "stipple", "trigger"], "finish": _FINISHES},
+	"magnum": {"muzzle": ["std", "comp", "long"], "mag": ["std", "ext", "fast", "ap"], "sight": ["std", "dot", "scope"], "grip": ["std", "stipple", "trigger"], "finish": _FINISHES},
+	"smg": {"muzzle": ["std", "supp", "comp"], "mag": ["std", "ext", "fast", "ap"], "sight": ["std", "dot"], "grip": ["std", "vert", "trigger"], "finish": _FINISHES},
+	"shotgun": {"muzzle": ["std", "choke", "long"], "mag": ["std", "ext", "fast", "ap"], "sight": ["std", "dot"], "grip": ["std", "vert", "trigger"], "finish": _FINISHES},
+	"rifle": {"muzzle": ["std", "supp", "comp"], "mag": ["std", "ext", "fast", "ap"], "sight": ["std", "dot", "scope"], "grip": ["std", "vert", "trigger"], "finish": _FINISHES},
+	"coilgun": {"muzzle": ["std", "comp", "long"], "mag": ["std", "ext", "fast", "ap"], "sight": ["std", "dot", "scope"], "grip": ["std", "vert", "trigger"], "finish": _FINISHES},
+}
+
+## Parts on the guns in play right now: {weapon_id: {slot: part_id}}. Guns not listed are stock.
+static var fitted: Dictionary = {}
+static var _spec_cache: Dictionary = {}
+
+
+static func part_in(weapon_id: String, slot: String, fit: Dictionary) -> String:
+	var opts: Array = (OPTIONS.get(weapon_id, {}) as Dictionary).get(slot, ["std"])
+	var id := str(fit.get(slot, opts[0]))
+	return id if opts.has(id) else str(opts[0])
+
+
+## Drops anything unknown, so an edited or outdated file can't fit an impossible part.
+static func clean_fit(weapon_id: String, raw: Variant) -> Dictionary:
+	var out := {}
+	if raw is Dictionary and OPTIONS.has(weapon_id):
+		for slot in SLOTS:
+			var id := part_in(weapon_id, slot, raw as Dictionary)
+			if id != str(((OPTIONS[weapon_id] as Dictionary)[slot] as Array)[0]):
+				out[slot] = id
+	return out
+
+
+## A gun's stats with its fitted parts. Everything that plays with a gun reads this.
+static func spec(weapon_id: String) -> Dictionary:
+	return spec_with(weapon_id, fitted.get(weapon_id, {}) as Dictionary)
+
+
+static func spec_with(weapon_id: String, fit: Dictionary) -> Dictionary:
+	if not WEAPONS.has(weapon_id):
+		return {}
+	var key := weapon_id
+	for slot in SLOTS:
+		key += "|" + part_in(weapon_id, slot, fit)
+	if _spec_cache.has(key):
+		return _spec_cache[key]
+	var out: Dictionary = (WEAPONS[weapon_id] as Dictionary).duplicate()
+	out["suppressed"] = bool(out.get("suppressed", false))
+	out["aim_spread"] = 1.0
+	out["zoom"] = 0.0
+	for slot in SLOTS:
+		var part: Dictionary = PARTS.get(part_in(weapon_id, slot, fit), {})
+		var mul: Dictionary = part.get("mul", {})
+		for k in mul:
+			out[k] = float(out.get(k, 0.0)) * float(mul[k])
+		var add: Dictionary = part.get("add", {})
+		for k in add:
+			out[k] = float(out.get(k, 0.0)) + float(add[k])
+		out.merge(part.get("set", {}) as Dictionary, true)
+	if weapon_id == "pistol" and part_in(weapon_id, "muzzle", fit) != "supp_std":
+		# Anything else on the muzzle means its suppressor is off.
+		out["suppressed"] = false
+		out["name"] = "92FS PISTOL"
+		out["short_name"] = "92FS"
+	out["mag_size"] = roundi(float(out["mag_size"]))
+	out["reserve_max"] = roundi(float(out["reserve_max"]))
+	_spec_cache[key] = out
+	return out

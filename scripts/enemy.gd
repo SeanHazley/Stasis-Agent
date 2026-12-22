@@ -2628,13 +2628,18 @@ func _clear_rim(root: Node) -> void:
 		_clear_rim(c)
 
 
+## The jointed body. The dead of Mission 04 override this with their own.
+func _make_rig(visual: Node3D) -> Dictionary:
+	return PropUtil.build_enemy_body(visual)
+
+
 func _build_body() -> void:
 	var visual := Node3D.new()
 	visual.name = "Visual"
 	add_child(visual)
 	_visual = visual
 
-	var parts := PropUtil.build_enemy_body(visual)
+	var parts := _make_rig(visual)
 	visual.scale = Vector3.ONE * body_scale
 	_apply_rim(visual)
 	_scale_collider()

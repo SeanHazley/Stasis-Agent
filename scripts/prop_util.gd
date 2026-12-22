@@ -22,6 +22,7 @@ const _HumanMesh := preload("res://scripts/human_mesh.gd")
 const _EnemyTex := preload("res://scripts/enemy_tex.gd")
 static var _ecyl_cache: Dictionary = {}
 const _RunConfig := preload("res://scripts/run_config.gd")
+const _GunKit := preload("res://scripts/gun_kit.gd")
 
 
 static func finish(color: Color, rough: float = CLOTH_ROUGH, metal: float = 0.0) -> StandardMaterial3D:
@@ -180,21 +181,25 @@ static func _gun_barrel(parent: Node3D, radius: float, length: float, pos: Vecto
 	return mi
 
 
-## Builds any of the buyable guns or story melee weapons with TexGen finishes.
-static func build_weapon(parent: Node3D, weapon_id: String) -> Node3D:
+## Builds a gun with its parts fitted. fit: {slot: part}; leave it out for the guns in play.
+static func build_weapon(parent: Node3D, weapon_id: String, fit: Variant = null) -> Node3D:
+	var gun: Node3D
 	match weapon_id:
 		"smg":
-			return _build_smg(parent)
+			gun = _build_smg(parent)
 		"shotgun":
-			return _build_shotgun(parent)
+			gun = _build_shotgun(parent)
 		"magnum":
-			return _build_magnum(parent)
+			gun = _build_magnum(parent)
 		"rifle":
-			return _build_rifle(parent)
+			gun = _build_rifle(parent)
 		"coilgun":
-			return _build_coilgun(parent)
+			gun = _build_coilgun(parent)
 		_:
-			return pistol(parent, STEEL)
+			gun = pistol(parent, STEEL)
+	var parts: Dictionary = fit if fit is Dictionary else WeaponCatalog.fitted.get(weapon_id, {})
+	_GunKit.dress(gun, weapon_id, parts)
+	return gun
 
 
 ## 1. 92FS Service Pistol
@@ -203,25 +208,18 @@ static func pistol(parent: Node3D, _accent: Color = STEEL) -> Node3D:
 	gun.name = "Gun"
 	parent.add_child(gun)
 	var grip := _gun_part(gun, Vector3(0.040, 0.115, 0.048), Vector3(0.0, -0.058, 0.028), _TexGen.leather(GRIP, 0.86))
-	grip.rotation_degrees = Vector3(16.0, 0.0, 0.0)
+	grip.rotation_degrees = Vector3(-16.0, 0.0, 0.0)
 	_gun_part(gun, Vector3(0.036, 0.024, 0.16), Vector3(0.0, 0.002, -0.02), _TexGen.gunmetal(STEEL.darkened(0.1), METAL_ROUGH, METAL))
 	_gun_part(gun, Vector3(0.040, 0.034, 0.185), Vector3(0.0, 0.026, -0.025), _TexGen.gunmetal(BRUSHED_STEEL, METAL_ROUGH, 0.55))
-	_gun_part(gun, Vector3(0.016, 0.022, 0.045), Vector3(0.0, -0.022, -0.015), _TexGen.gunmetal(STEEL, METAL_ROUGH, METAL))
 	_gun_part(gun, Vector3(0.012, 0.014, 0.012), Vector3(0.0, 0.048, -0.105), _TexGen.gunmetal(BRASS, METAL_ROUGH, 0.58))
 	_gun_part(gun, Vector3(0.024, 0.014, 0.014), Vector3(0.0, 0.048, 0.055), _TexGen.gunmetal(STEEL, METAL_ROUGH, METAL))
 	var barrel_length := 0.12
 	var barrel_center := Vector3(0.0, 0.022, -0.155)
 	_gun_barrel(gun, 0.011, barrel_length, barrel_center, STEEL.lightened(0.08))
-	# Threaded subsonic suppressor can: the 92FS-SD is silent.
-	var can_length := 0.165
-	var can_center := barrel_center + Vector3(0.0, 0.0, -barrel_length * 0.5 - can_length * 0.5 + 0.01)
-	_gun_barrel(gun, 0.0175, can_length, can_center, STEEL.darkened(0.35))
-	_gun_barrel(gun, 0.0185, 0.012, can_center + Vector3(0.0, 0.0, can_length * 0.5 - 0.006), STEEL.darkened(0.2))
-	_gun_barrel(gun, 0.0185, 0.012, can_center + Vector3(0.0, 0.0, -can_length * 0.5 + 0.006), STEEL.darkened(0.2))
 	var muzzle := Marker3D.new()
 	muzzle.name = "Muzzle"
 	gun.add_child(muzzle)
-	muzzle.position = can_center + Vector3(0.0, 0.0, -can_length * 0.5 - 0.01)
+	muzzle.position = barrel_center + Vector3(0.0, 0.0, -barrel_length * 0.5 - 0.01)
 	return gun
 
 
@@ -231,11 +229,11 @@ static func _build_smg(parent: Node3D) -> Node3D:
 	gun.name = "Gun"
 	parent.add_child(gun)
 	var grip := _gun_part(gun, Vector3(0.040, 0.115, 0.048), Vector3(0.0, -0.058, 0.02), _TexGen.leather(GRIP, 0.86))
-	grip.rotation_degrees = Vector3(14.0, 0.0, 0.0)
+	grip.rotation_degrees = Vector3(-14.0, 0.0, 0.0)
 	_gun_part(gun, Vector3(0.050, 0.066, 0.24), Vector3(0.0, 0.022, -0.04), _TexGen.gunmetal(STEEL, METAL_ROUGH, METAL))
 	_gun_part(gun, Vector3(0.032, 0.044, 0.12), Vector3(0.0, 0.015, 0.12), _TexGen.armor(STEEL.darkened(0.15), 0.78, 0.32))
 	_gun_part(gun, Vector3(0.032, 0.16, 0.038), Vector3(0.0, -0.075, -0.085), _TexGen.gunmetal(BRUSHED_STEEL.darkened(0.1), METAL_ROUGH, METAL))
-	_gun_part(gun, Vector3(0.036, 0.035, 0.065), Vector3(0.0, 0.07, -0.02), _TexGen.gunmetal(STEEL.darkened(0.1), METAL_ROUGH, METAL))
+	_gun_part(gun, Vector3(0.024, 0.012, 0.18), Vector3(0.0, 0.060, -0.05), _TexGen.gunmetal(STEEL.darkened(0.1), METAL_ROUGH, METAL))
 	var barrel_length := 0.18
 	var barrel_center := Vector3(0.0, 0.022, -0.23)
 	_gun_barrel(gun, 0.019, barrel_length, barrel_center, STEEL.darkened(0.12))
@@ -252,7 +250,7 @@ static func _build_shotgun(parent: Node3D) -> Node3D:
 	gun.name = "Gun"
 	parent.add_child(gun)
 	var grip := _gun_part(gun, Vector3(0.042, 0.12, 0.052), Vector3(0.0, -0.06, 0.04), _TexGen.leather(GRIP, 0.88))
-	grip.rotation_degrees = Vector3(18.0, 0.0, 0.0)
+	grip.rotation_degrees = Vector3(-18.0, 0.0, 0.0)
 	_gun_part(gun, Vector3(0.054, 0.066, 0.26), Vector3(0.0, 0.022, -0.04), _TexGen.gunmetal(STEEL, METAL_ROUGH, METAL))
 	_gun_part(gun, Vector3(0.044, 0.082, 0.18), Vector3(0.0, -0.005, 0.16), _TexGen.leather(GRIP.darkened(0.12), 0.86))
 	_gun_part(gun, Vector3(0.056, 0.050, 0.17), Vector3(0.0, 0.0, -0.24), _TexGen.leather(GRIP, 0.88))
@@ -273,9 +271,8 @@ static func _build_magnum(parent: Node3D) -> Node3D:
 	gun.name = "Gun"
 	parent.add_child(gun)
 	var grip := _gun_part(gun, Vector3(0.044, 0.125, 0.052), Vector3(0.0, -0.065, 0.035), _TexGen.leather(GRIP.darkened(0.15), 0.86))
-	grip.rotation_degrees = Vector3(18.0, 0.0, 0.0)
+	grip.rotation_degrees = Vector3(-18.0, 0.0, 0.0)
 	_gun_part(gun, Vector3(0.044, 0.060, 0.14), Vector3(0.0, 0.022, -0.01), _TexGen.gunmetal(BRUSHED_STEEL.lightened(0.08), METAL_ROUGH, 0.58))
-	_gun_part(gun, Vector3(0.060, 0.060, 0.075), Vector3(0.0, 0.024, -0.015), _TexGen.gunmetal(BRASS, METAL_ROUGH, 0.54))
 	_gun_part(gun, Vector3(0.036, 0.050, 0.22), Vector3(0.0, 0.032, -0.16), _TexGen.gunmetal(BRUSHED_STEEL.lightened(0.1), METAL_ROUGH, 0.58))
 	var barrel_length := 0.22
 	var barrel_center := Vector3(0.0, 0.028, -0.19)
@@ -293,12 +290,12 @@ static func _build_rifle(parent: Node3D) -> Node3D:
 	gun.name = "Gun"
 	parent.add_child(gun)
 	var grip := _gun_part(gun, Vector3(0.040, 0.115, 0.048), Vector3(0.0, -0.058, 0.03), _TexGen.leather(GRIP, 0.88))
-	grip.rotation_degrees = Vector3(15.0, 0.0, 0.0)
+	grip.rotation_degrees = Vector3(-15.0, 0.0, 0.0)
 	_gun_part(gun, Vector3(0.050, 0.064, 0.30), Vector3(0.0, 0.024, -0.06), _TexGen.gunmetal(STEEL, METAL_ROUGH, METAL))
 	_gun_part(gun, Vector3(0.042, 0.076, 0.20), Vector3(0.0, 0.008, 0.17), _TexGen.armor(STEEL.darkened(0.12), 0.82, 0.25))
 	_gun_part(gun, Vector3(0.034, 0.12, 0.066), Vector3(0.0, -0.055, -0.09), _TexGen.gunmetal(STEEL.darkened(0.08), METAL_ROUGH, METAL))
 	_gun_part(gun, Vector3(0.046, 0.050, 0.22), Vector3(0.0, 0.024, -0.28), _TexGen.gunmetal(BRUSHED_STEEL.darkened(0.06), METAL_ROUGH, METAL))
-	_gun_part(gun, Vector3(0.040, 0.042, 0.18), Vector3(0.0, 0.078, -0.05), _TexGen.gunmetal(STEEL.darkened(0.15), METAL_ROUGH, METAL))
+	_gun_part(gun, Vector3(0.022, 0.012, 0.24), Vector3(0.0, 0.062, -0.06), _TexGen.gunmetal(STEEL.darkened(0.15), METAL_ROUGH, METAL))
 	var barrel_length := 0.38
 	var barrel_center := Vector3(0.0, 0.024, -0.38)
 	_gun_barrel(gun, 0.013, barrel_length, barrel_center, BRUSHED_STEEL)
@@ -315,7 +312,7 @@ static func _build_coilgun(parent: Node3D) -> Node3D:
 	gun.name = "Gun"
 	parent.add_child(gun)
 	var grip := _gun_part(gun, Vector3(0.042, 0.12, 0.050), Vector3(0.0, -0.060, 0.03), _TexGen.leather(GRIP, 0.88))
-	grip.rotation_degrees = Vector3(14.0, 0.0, 0.0)
+	grip.rotation_degrees = Vector3(-14.0, 0.0, 0.0)
 	_gun_part(gun, Vector3(0.054, 0.072, 0.32), Vector3(0.0, 0.026, -0.05), _TexGen.gunmetal(STEEL.darkened(0.1), METAL_ROUGH, METAL))
 	_gun_part(gun, Vector3(0.062, 0.054, 0.18), Vector3(0.0, 0.028, -0.24), _TexGen.gunmetal(BRASS, METAL_ROUGH, 0.56))
 	var core_mat := _TexGen.armor(Color(0.18, 0.52, 0.55), 0.76, 0.35).duplicate() as StandardMaterial3D

@@ -28,7 +28,7 @@ const CONTROL_ROWS: Array = [
 	["E", "MELEE / TAKEDOWN  ·  PICK UP GUN"], ["Q", "TAKE / LEAVE COVER"],
 	["SPACE", "TIME LEAP  —  STOP TIME, THEN DIVE"], ["X", "DEAD-EYE FOCUS (HOLD)"],
 	["ALT", "MARK TARGET"], ["CTRL", "EXECUTE MARKED TARGETS"],
-	["1–2 / WHEEL", "SWITCH GUN"], ["F5", "QUICK SAVE"], ["ESC", "PAUSE"],
+	["1–2 / WHEEL", "SWITCH GUN"], ["TAB", "SHOW OBJECTIVE"], ["F5", "QUICK SAVE"], ["ESC", "PAUSE"],
 ]
 
 const _DISPLAY_FONT_PATH := "res://assets/fonts/Oxanium-SemiBold.ttf"

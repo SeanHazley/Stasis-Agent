@@ -24,7 +24,7 @@ static func spawn(host: Node, at: Vector3, mag_count: float = 1.0) -> Node3D:
 	var script: GDScript = load("res://scripts/ammo_pickup.gd")
 	var p: Node3D = script.new()
 	p.set("mags", mag_count)
-	p.position = Vector3(at.x, maxf(at.y, 0.05), at.z)
+	p.position = at + Vector3(0.0, 0.05, 0.0)
 	world.add_child(p)
 	return p
 

@@ -521,6 +521,16 @@ func configure_story_mission1(spawn_pos: Vector3) -> void:
 	_play("tag", 0.72, -6.5)
 
 
+## Takes the guns picked on the loadout screen into the mission, fully loaded, sidearm in hand.
+func apply_loadout(guns: Array[String]) -> void:
+	if guns.is_empty():
+		return
+	owned_weapons = guns.duplicate()
+	_reset_all_ammo()
+	equipped_weapon = owned_weapons[0]
+	equip_weapon(owned_weapons[0])
+
+
 func collect_story_weapon(weapon_id: String, mag: int = -1, reserve: int = -1) -> void:
 	if not WeaponCatalog.WEAPONS.has(weapon_id):
 		return
@@ -544,7 +554,7 @@ func collect_story_weapon(weapon_id: String, mag: int = -1, reserve: int = -1) -
 
 func weapon_uses_ammo(weapon_id: String = "") -> bool:
 	var wid := equipped_weapon if weapon_id.is_empty() else weapon_id
-	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(wid, {})
+	var wspec: Dictionary = WeaponCatalog.spec(wid)
 	if wspec.is_empty() or bool(wspec.get("melee", false)):
 		return false
 	return int(wspec.get("mag_size", 0)) > 0
@@ -552,13 +562,13 @@ func weapon_uses_ammo(weapon_id: String = "") -> bool:
 
 func get_mag_size(weapon_id: String = "") -> int:
 	var wid := equipped_weapon if weapon_id.is_empty() else weapon_id
-	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(wid, {})
+	var wspec: Dictionary = WeaponCatalog.spec(wid)
 	return int(wspec.get("mag_size", 0))
 
 
 func get_reserve_max(weapon_id: String = "") -> int:
 	var wid := equipped_weapon if weapon_id.is_empty() else weapon_id
-	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(wid, {})
+	var wspec: Dictionary = WeaponCatalog.spec(wid)
 	return int(wspec.get("reserve_max", 0))
 
 
@@ -587,7 +597,7 @@ func get_reload_progress() -> float:
 
 
 func _init_weapon_ammo(weapon_id: String, fill_full: bool = true) -> void:
-	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(weapon_id, {})
+	var wspec: Dictionary = WeaponCatalog.spec(weapon_id)
 	if wspec.is_empty() or bool(wspec.get("melee", false)):
 		return
 	var mag_max := int(wspec.get("mag_size", 0))
@@ -675,7 +685,7 @@ func try_reload() -> bool:
 	var cur_res := get_ammo_reserve(equipped_weapon)
 	if cur_res == 0:
 		return false
-	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(equipped_weapon, {})
+	var wspec: Dictionary = WeaponCatalog.spec(equipped_weapon)
 	var dur := float(wspec.get("reload_time", 1.5))
 	if has_upgrade("enh_quickdraw"):
 		dur *= 0.75
@@ -753,7 +763,7 @@ func _swap_out_for(weapon_id: String) -> void:
 	ammo_mag.erase(old)
 	ammo_reserve.erase(old)
 	if is_inside_tree():
-		var spec: Dictionary = WeaponCatalog.WEAPONS.get(old, {})
+		var spec: Dictionary = WeaponCatalog.spec(old)
 		var drop := global_position + _planar_forward() * 0.6
 		drop.y = global_position.y - 0.05
 		var wp := _WeaponPickupScript.spawn(self, drop, old, str(spec.get("short_name", old.to_upper())))
@@ -1011,7 +1021,7 @@ func _process(delta: float) -> void:
 	if executing:
 		target_fov = clampf(base_fov - 22.0, 42.0, 62.0)
 	elif aiming:
-		target_fov = clampf(base_fov - 20.0, 44.0, 64.0)
+		target_fov = clampf(base_fov - 20.0, 44.0, 64.0) - float(WeaponCatalog.spec(equipped_weapon).get("zoom", 0.0))
 	elif leap_phase == "freeze":
 		target_fov = clampf(base_fov - 7.0, 54.0, 82.0)
 	elif leap_phase == "windup":
@@ -1029,7 +1039,7 @@ func _process(delta: float) -> void:
 
 	# Automatic fire when holding shoot with an auto weapon
 	if not dead and not executing and Input.is_action_pressed("shoot") and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		var wspec: Dictionary = WeaponCatalog.WEAPONS.get(equipped_weapon, WeaponCatalog.WEAPONS["pistol"])
+		var wspec: Dictionary = WeaponCatalog.spec(equipped_weapon)
 		var is_auto := bool(wspec.get("auto", false)) or (equipped_weapon == "rifle" and has_upgrade("rifle_bolt"))
 		if is_auto and _shot_cd <= 0.0:
 			_shoot()
@@ -1184,7 +1194,7 @@ func update_bullet_time(held: bool, real_dt: float) -> void:
 
 
 func reward_shot(lethal: bool, headshot: bool) -> void:
-	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(equipped_weapon, WeaponCatalog.WEAPONS["pistol"])
+	var wspec: Dictionary = WeaponCatalog.spec(equipped_weapon)
 	var g_mult := float(wspec.get("gauge_mult", 1.0))
 	if has_upgrade("enh_headhunter"):
 		g_mult *= 1.2
@@ -2207,7 +2217,7 @@ func attack_allowed() -> bool:
 
 
 func _effective_execute_range() -> float:
-	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(equipped_weapon, WeaponCatalog.WEAPONS["pistol"])
+	var wspec: Dictionary = WeaponCatalog.spec(equipped_weapon)
 	var bonus := float(wspec.get("execute_bonus", 0.0))
 	if has_upgrade("mark_range"):
 		bonus += 6.0
@@ -2681,7 +2691,7 @@ func _shoot() -> void:
 		ammo_changed.emit(equipped_weapon, next_mag, mag_max, cur_res)
 		if next_mag == 0 and (cur_res < 0 or cur_res > 0):
 			_auto_reload_delay = 0.24
-	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(equipped_weapon, WeaponCatalog.WEAPONS["pistol"])
+	var wspec: Dictionary = WeaponCatalog.spec(equipped_weapon)
 	var cd := float(wspec.get("cooldown", 0.2))
 	if equipped_weapon == "pistol" and has_upgrade("pistol_match"):
 		cd *= 0.75
@@ -2740,7 +2750,7 @@ func _shoot() -> void:
 	elif equipped_weapon == "shotgun" and has_upgrade("shotgun_choke"):
 		spread_deg *= 0.6
 	if aiming:
-		spread_deg *= 0.45
+		spread_deg *= 0.45 * float(wspec.get("aim_spread", 1.0))
 	if crouching and not in_cover:
 		spread_deg *= 0.65
 
@@ -3839,7 +3849,7 @@ func _play_weapon_shot(weapon_id: String, volume_db: float) -> void:
 ## True when the weapon is fitted with a suppressor (guards never hear it).
 func is_weapon_suppressed(weapon_id: String = "") -> bool:
 	var wid := equipped_weapon if weapon_id.is_empty() else weapon_id
-	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(wid, {})
+	var wspec: Dictionary = WeaponCatalog.spec(wid)
 	return bool(wspec.get("suppressed", false))
 
 

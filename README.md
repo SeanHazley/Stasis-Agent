@@ -1,6 +1,6 @@
 # Stasis Agent
 
-A third-person stealth-action shooter about bending time. You play Nocturne, an agent who can stop time mid-dive, mark targets and drop them all in one motion, or slip past and silently drop guards before anyone knows he is there. The game is a story campaign of three missions.
+A third-person stealth-action shooter about bending time. You play Nocturne, an agent who can stop time mid-dive, mark targets and drop them all in one motion, or slip past and silently drop guards before anyone knows he is there. The game is a story campaign of four missions.
 
 Made in [Godot 4.8](https://godotengine.org/).
 
@@ -9,6 +9,7 @@ Made in [Godot 4.8](https://godotengine.org/).
 1. **Mission 01: Penthouse.** Start in a back alley at the foot of the tower, slip past the guards in the loading yard, and ride a freight lift up the outside of the building to the sky dock. From there, infiltrate the gala and climb the tower floor by floor: the ballroom, a grand staircase to the gallery, a stairwell to the conservatory (with guarded mezzanine walkways above), and a last stair to the Host's Study. Steal the ledger and get out across the skybridge to the helipad.
 2. **Mission 02: Ashen Citadel.** Sneak into a fortress-monastery at dusk. Stay unseen, or the bells ring and the gates drop.
 3. **Mission 03: Meridian Skyline.** Cross eleven rooftops at dawn to reach a helipad. Time leap the gaps or use the boards, ladders and fire escapes.
+4. **Mission 04: The Hollow Tomb.** Follow a dirt road across a moonlit field to a lone mausoleum and take its stair down into a vast buried tomb. Fight the Syndicate's dig crews and the dead they woke, then face the Hollow Warden in the pit. Its fireballs bounce one to four times before they explode, and the blast circle only shows on the bounce before the last. If you fall in the pit, you restart at its door.
 
 ## Gameplay
 
@@ -20,10 +21,12 @@ Made in [Godot 4.8](https://godotengine.org/).
 - **Dead-Eye Focus.** Hold to slow time and line up shots.
 - **Kinetic Takedown.** Get close and press E to drop an enemy in one strike.
 - **Phantom Stride.** A fast tactical sprint.
-- **Weapons.** You carry two guns. You start with the suppressed pistol and can find these along the way:
+- **Loadout.** Before every mission you pick a sidearm and a longarm (or leave the longarm slot empty) while the briefing plays. Each gun takes a muzzle, magazine, sight, handling part and finish, and the bars show what each part changes. Your choice is remembered. If you die, R puts you straight back in with the same guns and L lets you change them first.
+- **Weapons.** You carry two guns, a sidearm and a longarm, and can swap them for others you find along the way:
 
   | Gun | Type |
   | --- | --- |
+  | 92FS-SD | Suppressed 9mm pistol |
   | VX-9 SMG | Full-auto submachine gun (loud) |
   | M590 Breacher 12G | 12-gauge riot shotgun |
   | Blackhawk .50 Magnum | .50-calibre hand cannon |
@@ -35,7 +38,7 @@ Made in [Godot 4.8](https://godotengine.org/).
 - **Gun handling.** Nocturne aims a pistol with both hands, arms out in front. Rifles, SMGs and shotguns are raised with the stock in his shoulder and his cheek on it. While crouched he holds the gun in close to his chest.
 - **Cover and crouch.** Press Q next to a low wall or piece of furniture to take cover. He crouches just deep enough to keep his head below the top edge, all the way down to a kneeling huddle behind knee-high cover. Aim to rise up and shoot over it. Crouching is slower but silent, and your aim is steadier and your recoil lighter while crouched.
 - **Enemies.** Riflemen, breachers, grenadiers, marksmen and armoured juggernauts. They notice you, call for help and move in instead of all appearing at once.
-- **Camera and HUD.** The camera orbits freely around Nocturne; he only turns when you aim or move. The HUD stays out of the way: a health dial and your gun and ammo in the bottom-left corner, and a small T-shaped crosshair. Everything else is in the pause menu.
+- **Camera and HUD.** The camera orbits freely around Nocturne; he only turns when you aim or move. The HUD stays out of the way: a health dial and your gun and ammo in the bottom-left corner, and a small T-shaped crosshair. The objective only appears when you press Tab, then fades. Everything else is in the pause menu.
 
 ## Controls
 
@@ -55,6 +58,7 @@ Made in [Godot 4.8](https://godotengine.org/).
 | Q | Take / leave cover |
 | C | Crouch (silent movement) |
 | 1–2 / mouse wheel | Switch gun slot |
+| Tab | Show the objective for a few seconds |
 | Esc | Pause menu |
 | F5 | Quick save |
 
@@ -91,7 +95,7 @@ The `tests/` folder holds scripts that drive the game automatically and report p
 godot --path . --resolution 1280x720 -s tests/rooftops_probe.gd -- screenshots
 ```
 
-`stealth_probe.gd` checks the stealth rules (silent crouching, heard footsteps, the suppressed pistol, gun pickups). `pose_probe.gd` photographs Nocturne aiming each gun and checks that his head stays below the edge of low cover; pass a cover height in metres after the output folder (for example `-- screenshots 1.2`). `hud_cam_probe.gd` checks the HUD, the free camera and the pause menu, and `enemy_lookbook_probe.gd` takes close-up shots of every enemy type. `combat_probe.gd` and `style_probe.gd` can run without a window by adding `--headless`. Some probes play the story missions and can overwrite your save file, so back it up first.
+`tomb_probe.gd` checks Mission 04 in parts: add `layout`, `walk`, `balls`, `boss`, `looks`, `zombies`, `lone` or `retry` after the output folder. `stealth_probe.gd` checks the stealth rules (silent crouching, heard footsteps, the suppressed pistol, gun pickups). `pose_probe.gd` photographs Nocturne aiming each gun and checks that his head stays below the edge of low cover; pass a cover height in metres after the output folder (for example `-- screenshots 1.2`). `hud_cam_probe.gd` checks the HUD, the free camera and the pause menu, and `enemy_lookbook_probe.gd` takes close-up shots of every enemy type. `combat_probe.gd` and `style_probe.gd` can run without a window by adding `--headless`. Some probes play the story missions and can overwrite your save file, so back it up first.
 
 ## Credits
 

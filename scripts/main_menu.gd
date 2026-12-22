@@ -221,7 +221,7 @@ func _root_items() -> Array[Dictionary]:
 	if _load_notice_t > 0.0:
 		cont_sub = _load_notice_msg
 	return [
-		{"id": "story", "label": "STORY MODE", "sub": "Three missions · Penthouse · Ashen Citadel · Meridian Skyline", "enabled": true},
+		{"id": "story", "label": "STORY MODE", "sub": "Four missions · Penthouse · Citadel · Skyline · Hollow Tomb", "enabled": true},
 		{"id": "continue", "label": "CONTINUE", "sub": cont_sub, "enabled": has_save},
 		{"id": "controls", "label": "CONTROLS", "sub": "Keyboard and mouse reference", "enabled": true},
 		{"id": "quit", "label": "QUIT", "sub": "Close the terminal", "enabled": true},

@@ -24,6 +24,9 @@ var _clock := 0.0
 var _last_spawn := -99.0
 ## Mission 02 rule: once the bells ring, every room Nocturne walks into is already on alert.
 var _global_alarm := false
+## Mission 04 stacks a tomb under a field: rooms can be split by height as well as by z.
+var _surface_y := NAN
+var _last_grave := Vector3.INF
 
 
 func setup(match_node: Node, data: Dictionary, flags: Dictionary) -> void:
@@ -31,6 +34,7 @@ func setup(match_node: Node, data: Dictionary, flags: Dictionary) -> void:
 	_encs = data.get("encounters", []) as Array
 	_portals = data.get("portals", []) as Array
 	_lamps = data.get("door_lamps", []) as Array
+	_surface_y = float(data.get("surface_y", NAN))
 	_queue.clear()
 	_st.clear()
 	_clock = 0.0
@@ -63,15 +67,24 @@ func restore(player_pos: Vector3) -> void:
 		var next_room_z := _next_room_z(i)
 		# Rooms can also be left behind vertically (Mission 01's alley is 85 m under the dock).
 		var above := e.has("past_above_y") and player_pos.y > float(e["past_above_y"])
-		if player_pos.z < next_room_z - 2.0 or above:
+		var below := e.has("past_below_y") and player_pos.y < float(e["past_below_y"])
+		var on_level := _on_level(e, player_pos.y)
+		# The last room has no next room to measure by, so it can name its own far end.
+		below = below or (e.has("past_z") and on_level and player_pos.z < float(e["past_z"]))
+		if (player_pos.z < next_room_z - 2.0 and on_level and not e.has("past_below_y")) or above or below:
 			# The player is already past this room.
 			s["cleared"] = true
 			s["primed"] = true
 			continue
-		if player_pos.z <= prime_z:
+		if player_pos.z <= prime_z and on_level:
 			prime(i)
 			if player_pos.z <= room_z:
 				s["entered"] = true
+
+
+## Underground rooms ignore a player who is walking over them on the surface.
+func _on_level(e: Dictionary, y: float) -> bool:
+	return not e.has("below_y") or y < float(e["below_y"])
 
 
 func _next_room_z(i: int) -> float:
@@ -205,6 +218,20 @@ func alive_in(i: int) -> int:
 	return n
 
 
+## Everyone still to be dealt with in the rooms woken so far, including those yet to appear.
+func remaining() -> int:
+	var n := _queue.size()
+	for i in _st.size():
+		var s := _st[i]
+		if not bool(s["primed"]) or bool(s["cleared"]):
+			continue
+		n += alive_in(i)
+		var waves := (_encs[i] as Dictionary).get("waves", []) as Array
+		for w in range(int(s["wave_i"]), waves.size()):
+			n += ((waves[w] as Dictionary).get("units", []) as Array).size()
+	return n
+
+
 func total_alive() -> int:
 	var n := 0
 	for e in _m.get_tree().get_nodes_in_group("enemy"):
@@ -221,13 +248,14 @@ func tick(dt: float, player: Node3D) -> bool:
 	for i in _encs.size():
 		var e: Dictionary = _encs[i]
 		var s := _st[i]
+		var on_level := _on_level(e, player.global_position.y)
 		if bool(s["cleared"]):
 			continue
 		if not bool(e.get("manual", false)):
-			if not bool(s["primed"]) and pz <= float(e.get("prime_z", 999.0)):
+			if not bool(s["primed"]) and on_level and pz <= float(e.get("prime_z", 999.0)):
 				prime(i)
 				changed = true
-			if bool(s["primed"]) and not bool(s["entered"]) and pz <= float(e.get("room_z", 999.0)):
+			if bool(s["primed"]) and not bool(s["entered"]) and on_level and pz <= float(e.get("room_z", 999.0)):
 				s["entered"] = true
 				on_room_entered(i)
 				if _global_alarm:
@@ -274,7 +302,10 @@ func _tick_queue(dt: float, player: Node3D) -> void:
 			keep.append(q)
 			continue
 		var e: Dictionary = _encs[i]
-		var entry: Variant = _pick_entry(e.get("entries", []) as Array, player, float(q["wait"]) >= HIDE_WAIT)
+		# The dead don't use doors: they come up through the floor.
+		var dead_kind := str(q["kind"]) in ["zombie", "ghoul"]
+		var entry: Variant = _pick_grave(e.get("graves", []) as Array, player) if dead_kind \
+			else _pick_entry(e.get("entries", []) as Array, player, float(q["wait"]) >= HIDE_WAIT)
 		if entry == null:
 			q["wait"] = float(q["wait"]) + dt
 			keep.append(q)
@@ -284,11 +315,36 @@ func _tick_queue(dt: float, player: Node3D) -> void:
 			false, player.global_position, [])
 		if en:
 			(_st[i]["members"] as Array).append(en)
+			if dead_kind and en.has_method("rise"):
+				en.call("rise")
 			active += 1
 			_last_spawn = _clock
 			_st[i]["last_spawn"] = _clock
 			_flash_lamp(pos)
 	_queue = keep
+
+
+## A grave close enough to matter, not under his feet, and not the one just used.
+func _pick_grave(graves: Array, player: Node3D) -> Variant:
+	var ppos := player.global_position
+	var near: Array[Vector3] = []
+	var best: Variant = null
+	var best_d := INF
+	for gv in graves:
+		var g := gv as Vector3
+		var d := g.distance_to(ppos)
+		if d < 4.0 or absf(g.y - ppos.y) > 4.0:
+			continue
+		if d < best_d:
+			best_d = d
+			best = g
+		if d < 26.0 and g != _last_grave:
+			near.append(g)
+	if not near.is_empty():
+		best = near[randi() % near.size()]
+	if best != null:
+		_last_grave = best as Vector3
+	return best
 
 
 ## Prefer the nearest door the player can't currently see (and that isn't behind them),
@@ -370,6 +426,17 @@ func debug_state() -> Array:
 func route_goal(from: Vector3, to: Vector3, bias: float) -> Variant:
 	if _portals.is_empty():
 		return null
+	if not is_nan(_surface_y):
+		var up_from := from.y > _surface_y
+		if up_from and to.y > _surface_y:
+			return null
+		if up_from:
+			# On the surface, he's below: through the mausoleum door and down the stair.
+			var door := (_portals[0] as Dictionary)["pos"] as Vector3
+			var inside := absf(from.x) < 1.6 and from.z < door.z + 1.0
+			var g := door + Vector3(0.0, 0.0, -14.0 if inside else -0.4)
+			g.y = from.y
+			return g
 	var zf := _zone(from.z)
 	var zt := _zone(to.z)
 	if zf == zt:

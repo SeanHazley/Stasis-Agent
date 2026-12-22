@@ -39,7 +39,7 @@ func _run() -> void:
 	await _wait(30)
 	var cut: Node = null
 	for n in root.find_children("*", "Control", true, false):
-		if n.get_script() == Cut:
+		if n.has_method("get_line_count"):
 			cut = n
 	if cut == null or not bool(cut.call("is_active")):
 		_fails.append("cutscene not active")

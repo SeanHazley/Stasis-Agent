@@ -92,6 +92,7 @@ static func save_game(data: Dictionary, path: String = DEFAULT_PATH) -> bool:
 		"ammo_mag": mag_dict,
 		"ammo_reserve": res_dict,
 		"upgrades": up_dict,
+		"loadout": data.get("loadout", {}),
 		"story_ledger_stolen": bool(data.get("story_ledger_stolen", false)),
 		"story_triggered": trig_dict,
 		"story_layout": int(data.get("story_layout", 1)),

@@ -1,6 +1,7 @@
 class_name Grenade
 extends Node3D
 
+const Blood := preload("res://scripts/blood.gd")
 const WORLD_LAYER := 1
 const GRAVITY := 14.5
 const BLAST_RADIUS := 3.8
@@ -16,6 +17,8 @@ var _shooter: Node = null
 var _spin := Vector3.ZERO
 var _bounced := false
 var _landing_hint := Vector3.ZERO
+## Height of the floor it was thrown at (levels run from the street to deep underground).
+var _floor_y := 0.0
 var _trail_t := 0.0
 var _blink_t := 0.0
 var _body_root: Node3D = null
@@ -43,7 +46,8 @@ static func spawn(from: Vector3, target: Vector3, shooter: Node = null) -> Grena
 func launch(from: Vector3, target: Vector3, shooter: Node = null) -> void:
 	add_to_group("enemy_grenade")
 	_shooter = shooter
-	_landing_hint = Vector3(target.x, 0.05, target.z)
+	_floor_y = Blood._floor_below(self, target + Vector3(0.0, 0.5, 0.0)) if is_inside_tree() else target.y
+	_landing_hint = Vector3(target.x, _floor_y + 0.05, target.z)
 
 	var delta_pos := target - from
 	var horiz := Vector2(delta_pos.x, delta_pos.z).length()
@@ -216,9 +220,9 @@ func step_simulation(delta: float) -> void:
 	else:
 		global_position += step
 
-	# Clamp to arena ground height as fallback
-	if global_position.y < 0.08:
-		global_position.y = 0.08
+	# Never sink through the floor it was thrown at (a stair below it is allowed for).
+	if global_position.y < _floor_y - 6.0:
+		global_position.y = _floor_y - 6.0
 		_bounced = true
 		if velocity.y < 0.0:
 			velocity = Vector3(velocity.x * 0.42, -velocity.y * 0.32, velocity.z * 0.42)
@@ -248,7 +252,7 @@ func step_simulation(delta: float) -> void:
 
 	if _ring and _ring_mat:
 		if _bounced:
-			_ring.global_position = Vector3(global_position.x, 0.05, global_position.z)
+			_ring.global_position = Vector3(global_position.x, Blood._floor_below(self, global_position) + 0.05, global_position.z)
 		else:
 			_ring.global_position = _landing_hint
 		var danger_ramp := lerpf(0.75, 0.24, r)

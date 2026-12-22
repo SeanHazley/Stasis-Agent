@@ -138,6 +138,14 @@ func _run() -> void:
 		],
 		"story_citadel": [],
 		"story_rooftops": [],
+		"story_tomb": [
+			["tomb_field", Vector3(0.0, 0.1, 220.0)],
+			["tomb_graveyard", Vector3(0.0, 0.1, 150.0)],
+			["tomb_ossuary", Vector3(0.0, -16.4, 98.0)],
+			["tomb_crypt", Vector3(0.0, -16.4, 45.0)],
+			["tomb_kings", Vector3(0.0, -31.4, -46.0)],
+			["tomb_pit", Vector3(0.0, -38.9, -152.0)],
+		],
 	}
 	for level in stations:
 		var any := false

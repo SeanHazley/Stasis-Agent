@@ -5,6 +5,7 @@ extends Control
 
 const _MainMenu := preload("res://scripts/main_menu.gd")
 const _StoryCutscene := preload("res://scripts/story_cutscene.gd")
+const _LoadoutScreen := preload("res://scripts/loadout_screen.gd")
 const _RunConfig := preload("res://scripts/run_config.gd")
 const _SaveManager := preload("res://scripts/save_manager.gd")
 const K := preload("res://scripts/ui_kit.gd")
@@ -48,6 +49,13 @@ var _pause_note := ""
 var _pause_note_t := 0.0
 var _pause_confirm := ""
 var _pause_mouse_anchor := Vector2(-9999.0, -9999.0)
+## Short enough for the slot chips.
+const CHIP_NAMES := {"pistol": "92FS", "smg": "VX-9", "shotgun": "M590", "magnum": ".50 MAG", "rifle": "SR-25", "coilgun": "COIL"}
+# The objective stays off the screen until TAB calls it up; then it fades away by itself.
+const OBJECTIVE_TIME := 5.0
+const OBJECTIVE_FADE := 0.9
+var _obj_t := 0.0
+var _obj_in := 0.0
 var _click_zones: Array[Dictionary] = []
 var _hover_zone := ""
 
@@ -57,9 +65,10 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_main_menu = _MainMenu.new()
 	add_child(_main_menu)
-	_cutscene = _StoryCutscene.new()
+	_cutscene = _LoadoutScreen.new()
 	add_child(_cutscene)
 	_cutscene.connect("cutscene_finished", _on_cutscene_finished)
+	_cutscene.connect("menu_requested", _to_main_menu)
 	_bind_player()
 
 
@@ -84,7 +93,7 @@ func _bind_player() -> void:
 
 
 func _on_ammo_empty(weapon_id: String) -> void:
-	var spec: Dictionary = WeaponCatalog.WEAPONS.get(weapon_id, {})
+	var spec: Dictionary = WeaponCatalog.spec(weapon_id)
 	_callout("%s EMPTY  —  SWITCH GUN [1-2] OR GRAB AMMO DROPS" % str(spec.get("short_name", weapon_id)).to_upper(), 1.8, K.SIGNAL)
 
 
@@ -93,7 +102,7 @@ func show_story_callout(msg: String, duration: float = 3.2) -> void:
 
 
 func _on_story_weapon_picked(weapon_id: String) -> void:
-	var spec: Dictionary = WeaponCatalog.WEAPONS.get(weapon_id, {})
+	var spec: Dictionary = WeaponCatalog.spec(weapon_id)
 	_callout("%s SCAVENGED  —  [1-2] SWITCH" % str(spec.get("name", weapon_id)).to_upper(), 3.2, K.BRASS)
 
 
@@ -174,18 +183,23 @@ func _is_cutscene_active() -> bool:
 	return match_node != null and bool(match_node.get("cutscene_active"))
 
 
-func start_story_cutscene(level_id: String = "story_penthouse") -> void:
+## The loadout screen, with the mission briefing playing in it (briefing = false: guns only).
+func start_story_cutscene(level_id: String = "story_penthouse", briefing: bool = true) -> void:
 	if _cutscene == null:
 		return
 	menu_open = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_obj_t = 0.0
 	_cutscene_level = level_id
-	if level_id == "story_citadel":
-		_cutscene.call("start", _StoryCutscene.MISSION2_DIALOGUE, "MISSION 02 // ASHEN CITADEL")
-	elif level_id == "story_rooftops":
-		_cutscene.call("start", _StoryCutscene.MISSION3_DIALOGUE, "MISSION 03 // MERIDIAN SKYLINE")
-	else:
-		_cutscene.call("start", _StoryCutscene.MISSION1_DIALOGUE, "MISSION 01 // PENTHOUSE")
+	var lines: Array = _StoryCutscene.MISSION1_DIALOGUE
+	match level_id:
+		"story_citadel":
+			lines = _StoryCutscene.MISSION2_DIALOGUE
+		"story_rooftops":
+			lines = _StoryCutscene.MISSION3_DIALOGUE
+		"story_tomb":
+			lines = _StoryCutscene.MISSION4_DIALOGUE
+	_cutscene.call("open", lines, level_id, briefing)
 	queue_redraw()
 
 
@@ -198,12 +212,16 @@ func stop_story_cutscene() -> void:
 func _on_cutscene_finished(_skipped: bool) -> void:
 	if match_node and match_node.has_method("end_story_cutscene"):
 		match_node.call("end_story_cutscene", _skipped)
+	if bool(_cutscene.get("deployed")) and match_node and match_node.has_method("deploy_loadout"):
+		match_node.call("deploy_loadout")
 	if _cutscene_level == "story_citadel":
-		_callout("MISSION 02 LIVE  —  STAY UNSEEN", 2.8, K.BRASS)
+		_callout("MISSION 02 LIVE  —  STAY UNSEEN  ·  [TAB] OBJECTIVE", 2.8, K.BRASS)
 	elif _cutscene_level == "story_rooftops":
-		_callout("MISSION 03 LIVE  —  MIND THE GAPS", 2.8, K.BRASS)
+		_callout("MISSION 03 LIVE  —  MIND THE GAPS  ·  [TAB] OBJECTIVE", 2.8, K.BRASS)
+	elif _cutscene_level == "story_tomb":
+		_callout("MISSION 04 LIVE  —  FIND THE WAY DOWN  ·  [TAB] OBJECTIVE", 2.8, K.BRASS)
 	else:
-		_callout("MISSION 01 LIVE  —  REACH THE FREIGHT LIFT", 2.8, K.BRASS)
+		_callout("MISSION 01 LIVE  —  REACH THE FREIGHT LIFT  ·  [TAB] OBJECTIVE", 2.8, K.BRASS)
 	queue_redraw()
 
 
@@ -266,6 +284,10 @@ func _input(event: InputEvent) -> void:
 				show_save_notification("GAME SAVED" if saved_ok else "SAVING UNAVAILABLE HERE")
 			_mark_input_handled()
 			return
+		if k == KEY_TAB and not menu_open and _is_story():
+			toggle_objective()
+			_mark_input_handled()
+			return
 		if k == KEY_ESCAPE:
 			set_pause_open(not menu_open)
 			_mark_input_handled()
@@ -274,6 +296,16 @@ func _input(event: InputEvent) -> void:
 	if not menu_open:
 		return
 	_input_pointer(event)
+
+
+## TAB: bring the objective up for a few seconds, or send it away again early.
+func toggle_objective() -> void:
+	_obj_t = OBJECTIVE_FADE * 0.5 if _obj_t > OBJECTIVE_FADE else OBJECTIVE_TIME
+	queue_redraw()
+
+
+func objective_alpha() -> float:
+	return minf(_obj_in, clampf(_obj_t / OBJECTIVE_FADE, 0.0, 1.0))
 
 
 func _input_pointer(event: InputEvent) -> void:
@@ -300,7 +332,17 @@ func _input_dead(event: InputEvent) -> void:
 	# R / M keys are handled by the player; this adds clickable buttons.
 	if _dead_t < 0.6:
 		return
+	if event is InputEventKey and event.pressed and not event.echo and (event as InputEventKey).keycode == KEY_L:
+		_mark_input_handled()
+		_retry_with_loadout()
+		return
 	_input_pointer(event)
+
+
+## Same retry, but stops at the loadout screen first (no briefing the second time).
+func _retry_with_loadout() -> void:
+	_RunConfig.retry_loadout = true
+	_retry()
 
 
 func _retry() -> void:
@@ -321,6 +363,8 @@ func _to_main_menu() -> void:
 func _handle_zone_click(z: Dictionary) -> void:
 	var kind := str(z.get("kind", ""))
 	match kind:
+		"dead_loadout":
+			_retry_with_loadout()
 		"pause_item":
 			_pause_index = int(z.get("index", 0))
 			_activate_pause_item()
@@ -369,6 +413,8 @@ func _process(delta: float) -> void:
 		return
 	_intro += real_dt
 	_callout_t = maxf(0.0, _callout_t - real_dt)
+	_obj_t = maxf(0.0, _obj_t - real_dt)
+	_obj_in = move_toward(_obj_in, 1.0 if _obj_t > 0.0 else 0.0, real_dt * 6.0)
 	_save_banner_t = maxf(0.0, _save_banner_t - real_dt)
 	_hit_t = maxf(0.0, _hit_t - real_dt)
 	if not _dmg_arcs.is_empty():
@@ -881,7 +927,7 @@ func _draw_status_cluster() -> void:
 
 func _draw_weapon_cluster() -> void:
 	var eq_id := str(player.get("equipped_weapon")) if player else "pistol"
-	var wspec: Dictionary = WeaponCatalog.WEAPONS.get(eq_id, WeaponCatalog.WEAPONS["pistol"])
+	var wspec: Dictionary = WeaponCatalog.spec(eq_id)
 	var owned: Array = player.get("owned_weapons") if player else ["pistol"]
 	var uses_ammo := player != null and player.has_method("weapon_uses_ammo") and bool(player.call("weapon_uses_ammo", eq_id))
 	var is_reloading := _p_bool("reloading")
@@ -954,7 +1000,7 @@ func _draw_weapon_cluster() -> void:
 			draw_rect(r, K.alpha(K.BONE if is_own else K.FAINT, 0.5 if is_own else 0.3), false, 1.0)
 		var tc := K.INK if is_eq else (K.BONE if is_own else K.FAINT)
 		K.text(self, K.mono(), Vector2(r.position.x + 5.0, r.position.y + 11.5), str(i + 1), 9, tc)
-		var label := str((WeaponCatalog.WEAPONS[wid] as Dictionary).get("short_name", wid)) if is_own and WeaponCatalog.WEAPONS.has(wid) else "—"
+		var label := str(CHIP_NAMES.get(wid, wid)) if is_own and WeaponCatalog.WEAPONS.has(wid) else "—"
 		K.text(self, K.tracked(), Vector2(r.position.x + 16.0, r.position.y + 11.0), label, 8, tc)
 	if uses_ammo:
 		var status := ""
@@ -1126,6 +1172,40 @@ func _context_hints() -> Array:
 	return []
 
 
+var _boss_trail := -1.0
+var _boss_in := 0.0
+var _boss_last_ms := 0
+
+
+## Name, health and thirds, across the top. Lost health drains away behind a pale trail.
+func _draw_boss_bar(boss: Dictionary) -> void:
+	var now := Time.get_ticks_msec()
+	var dt := clampf(float(now - _boss_last_ms) * 0.001, 0.0, 0.1)
+	_boss_last_ms = now
+	_boss_in = minf(1.0, _boss_in + dt * 0.7)
+	var hp := clampf(float(boss["health"]) / maxf(1.0, float(boss["max_health"])), 0.0, 1.0)
+	# Fills up as the Warden wakes.
+	var shown := hp * smoothstep(0.0, 1.0, _boss_in)
+	if _boss_trail < shown:
+		_boss_trail = shown
+	_boss_trail = move_toward(_boss_trail, shown, dt * 0.22)
+	var a := clampf(_boss_in * 3.0, 0.0, 1.0)
+	var ember := Color(1.0, 0.42, 0.14)
+	var w := clampf(size.x - 560.0, 420.0, 820.0)
+	var r := Rect2((size.x - w) * 0.5, 52.0, w, 18.0)
+	K.text_shadow(self, K.wide(), Vector2(r.position.x, 42.0), str(boss["name"]), 18, K.alpha(K.BONE, a))
+	K.plate(self, r.grow(4.0), K.alpha(K.INK, 0.88 * a), K.alpha(ember.darkened(0.25), a), 6.0, 1.4)
+	draw_rect(r, K.alpha(Color(0.12, 0.05, 0.04), a))
+	draw_rect(Rect2(r.position, Vector2(w * _boss_trail, r.size.y)), K.alpha(Color(0.95, 0.82, 0.62), 0.85 * a))
+	draw_rect(Rect2(r.position, Vector2(w * shown, r.size.y)), K.alpha(ember.darkened(0.12), a))
+	draw_rect(Rect2(r.position, Vector2(w * shown, r.size.y * 0.38)), K.alpha(ember.lightened(0.28), 0.8 * a))
+	for i in [1, 2]:
+		var x := r.position.x + w * float(i) / 3.0
+		draw_line(Vector2(x, r.position.y - 3.0), Vector2(x, r.end.y + 3.0), K.alpha(K.INK, a), 3.0)
+	if hp <= 0.0:
+		_boss_in = 1.0
+
+
 func _draw_story_hud() -> void:
 	if match_node == null or not match_node.has_method("get_story_status"):
 		return
@@ -1144,44 +1224,54 @@ func _draw_story_hud() -> void:
 	var lb: Dictionary = info.get("labels", {})
 	var citadel := str(match_node.get("current_env")) == "story_citadel"
 
-	# Top-center mission objective card
-	var card_w := clampf(size.x - 680.0, 380.0, 540.0)
-	var cr := Rect2((size.x - card_w) * 0.5, 22.0, card_w, 86.0)
-	K.plate(self, cr, K.alpha(K.INK, 0.86), K.alpha(K.CHRONO if stolen else accent, 0.76), 10.0)
-	K.text(self, K.tracked(), cr.position + Vector2(16.0, 22.0), str(info.get("title", "MISSION 01 // PENTHOUSE")), 10, accent)
-	K.paragraph(self, K.display(), cr.position + Vector2(16.0, 44.0), str(info.get("objective", "")), 13, K.BONE, card_w - 32.0, 16.0, 2)
-	var stat_txt := ""
-	if complete:
-		stat_txt = str(lb.get("complete_stat", "OBJECTIVE COMPLETE"))
-	elif str(match_node.get("current_env")) == "story_rooftops":
-		stat_txt = "HELIPAD: %dm   ·   HOSTILES: %d" % [dist_m, guards_alive]
-	elif citadel:
-		stat_txt = "%s: %dm   ·   %s" % [str(lb.get("item", "")), ledger_m, ("BELLS RINGING" if bool(info.get("alarm", false)) else "UNSEEN")]
-	elif not stolen:
-		stat_txt = "VAULT LEDGER: %dm   ·   SECURITY: %d" % [ledger_m, guards_alive]
+	# A boss fight takes over the top of the screen.
+	var boss: Dictionary = match_node.call("get_boss_status")
+	if not boss.is_empty() and not complete:
+		_draw_boss_bar(boss)
 	else:
-		stat_txt = "EXFIL HELIPAD: %dm   ·   ALARM ACTIVE   ·   SECURITY: %d" % [dist_m, guards_alive]
-	K.text(self, K.mono(), cr.position + Vector2(16.0, 76.0), stat_txt, 9, K.CHRONO if stolen else K.DIM)
+		_boss_trail = -1.0
+		_boss_in = 0.0
+	var oa := objective_alpha() if not complete else 0.0
 
-	# World-projected diamond waypoint (Vault Ledger before theft -> Extraction Helipad after theft)
-	var cam := get_viewport().get_camera_3d()
-	if cam and not complete and not (citadel and stolen):
-		var wp: Vector3 = (info.get("goal_pos", Vector3(0.0, 0.55, -98.0)) as Vector3) if stolen else (info.get("ledger_pos", Vector3(0.0, 0.45, -64.0)) as Vector3)
-		var wp_world := wp + Vector3(0.0, 1.55, 0.0)
-		var rel := cam.global_transform.basis.inverse() * (wp_world - cam.global_position)
-		if rel.z < -0.1:
-			var sp := cam.unproject_position(wp_world)
-			var clamped := Vector2(clampf(sp.x, 48.0, size.x - 48.0), clampf(sp.y, 120.0, size.y - 96.0))
-			var pulse := 0.55 + 0.45 * sin(_clock * 5.0)
-			var wcol := K.CHRONO if stolen else accent
-			K.diamond(self, clamped, 7.5, K.alpha(K.INK, 0.85))
-			K.diamond(self, clamped, 7.5, K.alpha(wcol, 0.95), false)
-			K.diamond(self, clamped, 3.0, K.alpha(K.BONE, pulse))
-			var wtag := ("%s · %dm" % [str(lb.get("goal", "EXFIL")), dist_m]) if stolen else ("%s · %dm" % [str(lb.get("item", "VAULT LEDGER")), ledger_m])
-			var wtw := K.text_w(K.tracked(), wtag, 9)
-			var pill := Rect2(clampf(clamped.x - wtw * 0.5 - 10.0, 20.0, size.x - wtw - 40.0), clamped.y - 30.0, wtw + 20.0, 18.0)
-			K.plate(self, pill, K.alpha(K.INK, 0.86), K.alpha(wcol, 0.78), 5.0, 1.0)
-			K.text(self, K.tracked(), Vector2(pill.position.x + 10.0, pill.position.y + 12.5), wtag, 9, K.BONE)
+	# Mission objective card and goal marker, only while TAB has them up.
+	if oa > 0.004:
+		var card_w := clampf(size.x - 680.0, 380.0, 540.0)
+		var cr := Rect2((size.x - card_w) * 0.5, 96.0 if not boss.is_empty() else 22.0, card_w, 86.0)
+		K.plate(self, cr, K.alpha(K.INK, 0.86 * oa), K.alpha(K.CHRONO if stolen else accent, 0.76 * oa), 10.0)
+		K.text(self, K.tracked(), cr.position + Vector2(16.0, 22.0), str(info.get("title", "MISSION 01 // PENTHOUSE")), 10, K.alpha(accent, oa))
+		K.paragraph(self, K.display(), cr.position + Vector2(16.0, 44.0), str(info.get("objective", "")), 13, K.alpha(K.BONE, oa), card_w - 32.0, 16.0, 2)
+		var stat_txt := ""
+		if str(match_node.get("current_env")) == "story_rooftops":
+			stat_txt = "HELIPAD: %dm   ·   HOSTILES: %d" % [dist_m, guards_alive]
+		elif str(match_node.get("current_env")) == "story_tomb":
+			stat_txt = "THE PIT: %dm   ·   HOSTILES: %d" % [dist_m, guards_alive]
+		elif citadel:
+			stat_txt = "%s: %dm   ·   %s" % [str(lb.get("item", "")), ledger_m, ("BELLS RINGING" if bool(info.get("alarm", false)) else "UNSEEN")]
+		elif not stolen:
+			stat_txt = "VAULT LEDGER: %dm   ·   SECURITY: %d" % [ledger_m, guards_alive]
+		else:
+			stat_txt = "EXFIL HELIPAD: %dm   ·   ALARM ACTIVE   ·   SECURITY: %d" % [dist_m, guards_alive]
+		K.text(self, K.mono(), cr.position + Vector2(16.0, 76.0), stat_txt, 9, K.alpha(K.CHRONO if stolen else K.DIM, oa))
+
+		# World-projected diamond waypoint (Vault Ledger before theft -> Extraction Helipad after theft)
+		var cam := get_viewport().get_camera_3d()
+		if cam and boss.is_empty() and not (citadel and stolen):
+			var wp: Vector3 = (info.get("goal_pos", Vector3(0.0, 0.55, -98.0)) as Vector3) if stolen else (info.get("ledger_pos", Vector3(0.0, 0.45, -64.0)) as Vector3)
+			var wp_world := wp + Vector3(0.0, 1.55, 0.0)
+			var rel := cam.global_transform.basis.inverse() * (wp_world - cam.global_position)
+			if rel.z < -0.1:
+				var sp := cam.unproject_position(wp_world)
+				var clamped := Vector2(clampf(sp.x, 48.0, size.x - 48.0), clampf(sp.y, 120.0, size.y - 96.0))
+				var pulse := 0.55 + 0.45 * sin(_clock * 5.0)
+				var wcol := K.CHRONO if stolen else accent
+				K.diamond(self, clamped, 7.5, K.alpha(K.INK, 0.85 * oa))
+				K.diamond(self, clamped, 7.5, K.alpha(wcol, 0.95 * oa), false)
+				K.diamond(self, clamped, 3.0, K.alpha(K.BONE, pulse * oa))
+				var wtag := ("%s · %dm" % [str(lb.get("goal", "EXFIL")), dist_m]) if stolen else ("%s · %dm" % [str(lb.get("item", "VAULT LEDGER")), ledger_m])
+				var wtw := K.text_w(K.tracked(), wtag, 9)
+				var pill := Rect2(clampf(clamped.x - wtw * 0.5 - 10.0, 20.0, size.x - wtw - 40.0), clamped.y - 30.0, wtw + 20.0, 18.0)
+				K.plate(self, pill, K.alpha(K.INK, 0.86 * oa), K.alpha(wcol, 0.78 * oa), 5.0, 1.0)
+				K.text(self, K.tracked(), Vector2(pill.position.x + 10.0, pill.position.y + 12.5), wtag, 9, K.alpha(K.BONE, oa))
 
 	# Interactive Ledger heist bar / prompt
 	if not stolen and not complete and (near_ledger or stealing):
@@ -1333,7 +1423,7 @@ func _draw_grenade_indicators() -> void:
 		if not is_instance_valid(node) or bool(node.get("detonated")):
 			continue
 		var g := node as Node3D
-		if g == null:
+		if g == null or g.get("hide_warning") == true:
 			continue
 		var d: float = player3.global_position.distance_to(g.global_position)
 		var world_pos := g.global_position + Vector3(0.0, 0.25, 0.0)
@@ -1396,8 +1486,8 @@ func _draw_run_summary() -> void:
 	K.ruler(self, Vector2(x, sy + 50.0), 420.0, 42, K.alpha(K.BONE, 0.25 * a), 7, 3.0)
 	var ry := sy + 40.0
 	var by := ry + 90.0
-	var b1 := Rect2(x, by, 220.0, 46.0)
-	var b2 := Rect2(x + 236.0, by, 200.0, 46.0)
+	var b1 := Rect2(x, by, 240.0, 46.0)
+	var b2 := Rect2(x + 256.0, by, 200.0, 46.0)
 	var h1 := _hover_zone == "dead_retry"
 	var h2 := _hover_zone == "dead_menu"
 	K.plate(self, b1, K.alpha(K.SIGNAL.darkened(0.2 if h1 else 0.42), 0.95 * a), K.alpha(K.SIGNAL, a), 10.0, 1.4)
@@ -1408,6 +1498,12 @@ func _draw_run_summary() -> void:
 	K.text(self, K.wide(), Vector2(b2.position.x + 48.0, b2.position.y + 29.0), "MAIN MENU", 15, K.alpha(K.DIM if not h2 else K.BONE, a))
 	_click_zones.append({"id": "dead_retry", "kind": "dead_retry", "rect": b1})
 	_click_zones.append({"id": "dead_menu", "kind": "dead_menu", "rect": b2})
+	var b3 := Rect2(b2.end.x + 16.0, by, 240.0, 46.0)
+	var h3 := _hover_zone == "dead_loadout"
+	K.plate(self, b3, K.alpha(K.INK_3 if h3 else K.INK_2, 0.95 * a), K.alpha(K.LINE, 2.0 * a), 10.0)
+	K.keycap(self, Vector2(b3.position.x + 16.0, b3.position.y + 29.0), "L", 11, K.alpha(K.BONE, a))
+	K.text(self, K.wide(), Vector2(b3.position.x + 48.0, b3.position.y + 29.0), "CHANGE GUNS", 15, K.alpha(K.DIM if not h3 else K.BONE, a))
+	_click_zones.append({"id": "dead_loadout", "kind": "dead_loadout", "rect": b3})
 
 
 # ==============================================================================
